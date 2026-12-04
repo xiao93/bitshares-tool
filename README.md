@@ -78,6 +78,10 @@ alice,1.5,BTS,三月工资
 
 AMM 页查询公共节点上的流动性池，并生成 `liquidity_pool_exchange`、`liquidity_pool_deposit`、`liquidity_pool_withdraw`、`liquidity_pool_create`、`liquidity_pool_update` 或 `liquidity_pool_delete`。可以按池子编号、单个资产或交易对查找。兑换按恒定乘积估算到手数量，计入池子吃单费和两边资产的市场费，再用滑点算出最少收到。吃单费和撤出费的单位都是百分之一的百分之一，100 表示 1%，最大 10000。撤出费只能改成 0。删除只用于两边余额都是 0 的池子。预览不需要钱包；签名使用当前连接的账户。
 
+## 交易
+
+交易页是订单簿，和 AMM 的流动池分开。可以选择两个资产查看买盘和卖盘。限价单是 `limit_order_create`：卖出数量和价格会按两边精度算出 `min_to_receive`，链上价格就是最少收到除以卖出数量。到期时间不能早于当前区块。`fill_or_kill` 为真时，不能立刻全部成交就会整笔失败。连接钱包后可以看自己的未成交单，用 `limit_order_cancel` 撤单，或用 `limit_order_update` 改价格、增减数量、改到期时间。预览不需要钱包；签名使用当前连接的账户。
+
 ## 限制
 
 - 没有后端，名单和结果只留在当前页面。

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AmmPanel } from './components/AmmPanel.tsx';
+import { TradePanel } from './components/TradePanel.tsx';
 import { CreateAssetPanel } from './components/CreateAssetPanel.tsx';
 import { CsvPanel } from './components/CsvPanel.tsx';
 import { PreviewPanel } from './components/PreviewPanel.tsx';
@@ -13,7 +14,7 @@ import { useBatchTool } from './useBatchTool.ts';
 
 export default function App() {
   const tool = useBatchTool();
-  const [view, setView] = useState<'transfer' | 'asset' | 'amm'>('transfer');
+  const [view, setView] = useState<'transfer' | 'asset' | 'amm' | 'trade'>('transfer');
   const { t, lang, setLang } = useI18n();
   const { theme, setTheme } = useTheme();
   const apiLabel = !tool.nodeReady && tool.nodeError
@@ -26,7 +27,7 @@ export default function App() {
     <div className="mx-auto min-h-svh max-w-3xl px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-start justify-between gap-4 pb-6">
         <div>
-          <h1 className="text-xl font-medium tracking-tight">{view === 'asset' ? t('navCreate') : view === 'amm' ? t('navAmm') : t('title')}</h1>
+          <h1 className="text-xl font-medium tracking-tight">{view === 'asset' ? t('navCreate') : view === 'amm' ? t('navAmm') : view === 'trade' ? t('navTrade') : t('title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('subtitle')}</p>
         </div>
         <div className="ml-auto flex flex-col items-end gap-2">
@@ -52,6 +53,7 @@ export default function App() {
         <button type="button" className={view === 'transfer' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'transfer'} onClick={() => setView('transfer')}>{t('navTransfer')}</button>
         <button type="button" className={view === 'asset' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'asset'} onClick={() => setView('asset')}>{t('navCreate')}</button>
         <button type="button" className={view === 'amm' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'amm'} onClick={() => setView('amm')}>{t('navAmm')}</button>
+        <button type="button" className={view === 'trade' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'trade'} onClick={() => setView('trade')}>{t('navTrade')}</button>
       </div>
       <main>
         {view === 'transfer' ? (
@@ -63,8 +65,10 @@ export default function App() {
           </>
         ) : view === 'asset' ? (
           <CreateAssetPanel tool={tool} />
-        ) : (
+        ) : view === 'amm' ? (
           <AmmPanel tool={tool} />
+        ) : (
+          <TradePanel tool={tool} />
         )}
       </main>
       {view === 'transfer' ? (
