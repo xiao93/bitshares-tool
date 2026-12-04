@@ -45,10 +45,10 @@ export function ResultPanel({ tool }: { tool: BatchTool }) {
   const done = tool.chunks.filter((chunk) => chunk.status === 'success').length;
 
   return (
-    <section className="rounded-2xl border bg-card/90 p-4 shadow-sm sm:p-5" aria-labelledby="result-heading">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+    <section className="border-t py-6" aria-labelledby="result-heading">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
-          <h2 id="result-heading" className="font-serif text-2xl">结果</h2>
+          <h2 id="result-heading" className="text-sm font-medium">结果</h2>
           <p className="mt-1 text-sm text-muted-foreground" aria-live="polite">
             {tool.batchNetwork ? `${tool.batchNetwork} · ` : ''}
             {tool.batchMode === 'proposal' ? '提议' : '直接转账'}
@@ -63,7 +63,7 @@ export function ResultPanel({ tool }: { tool: BatchTool }) {
 
       <ol className="mt-4 flex flex-col gap-3">
         {tool.chunks.map((chunk) => (
-          <li key={chunk.index} className="rounded-xl border bg-background/80 p-3">
+          <li key={chunk.index} className="border-b py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-medium">第 {chunk.index + 1} 批 · {chunk.count} 笔</p>
               <p className={chunk.status === 'failed' ? 'text-sm text-destructive' : 'text-sm'}>{STATUS_LABEL[chunk.status]}</p>
@@ -78,14 +78,14 @@ export function ResultPanel({ tool }: { tool: BatchTool }) {
             {chunk.status === 'success' ? (
               <p className="mt-1 text-sm">{chunk.broadcasted ? '已广播' : '钱包返回了结果，但未标记为已广播'}</p>
             ) : null}
-            {chunk.proposalId ? (
+            {chunk.proposalIds && chunk.proposalIds.length > 0 ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <p className="font-mono text-sm">提案 {chunk.proposalId}</p>
-                <CopyButton value={chunk.proposalId} label="复制提案编号" />
+                <p className="font-mono text-sm">提案 {chunk.proposalIds.join('，')}</p>
+                <CopyButton value={chunk.proposalIds.join('\n')} label="复制提案编号" />
               </div>
             ) : null}
             {chunk.proposalNote ? <p className="mt-1 text-sm text-muted-foreground">{chunk.proposalNote}</p> : null}
-            {tool.batchMode === 'proposal' && chunk.status === 'success' && !chunk.proposalId ? (
+            {tool.batchMode === 'proposal' && chunk.status === 'success' && (chunk.proposalIds?.length ?? 0) < chunk.proposalCount ? (
               <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => void tool.refreshProposal(chunk.index)}>
                 重新查询提案编号
               </Button>

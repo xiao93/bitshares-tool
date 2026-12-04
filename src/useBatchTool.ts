@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseCsv, type ParsedRow } from './lib/csv.ts';
-import { CHUNK_SIZE, chunkItems } from './lib/chunk.ts';
+import { batchSize, chunkItems, WALLET_OPS_PER_LEVEL } from './lib/chunk.ts';
 import { errorMessage } from './lib/errors.ts';
 import { expirationError, expirationFromHours, expirationFromLocalInput, formatExpiration } from './lib/expiration.ts';
 import { MAINNET_CHAIN_ID, networkOf } from './lib/networks.ts';
 import { NodeClient, type ChainReader } from './lib/node.ts';
 import { operationsForChunk, type SubmitMode } from './lib/ops.ts';
-import { pollProposalId } from './lib/proposal.ts';
-import { assignChunks, localPreview, resolveRows, totalsByAsset, type ResolvedRow } from './lib/rows.ts';
+import { pollProposalIds } from './lib/proposal.ts';
+import { assignChunks, localPreview, lookupAccount, resolveRows, totalsByAsset, type ResolvedRow } from './lib/rows.ts';
 import {
   readProvider,
   requestAccountAccess,
@@ -26,10 +26,13 @@ export type ChunkState = {
   count: number;
   rows: ResolvedRow[];
   payer: string;
+  transferFrom: string;
+  transferFromName: string;
+  proposalCount: number;
   status: ChunkStatus;
   txid?: string;
   broadcasted?: boolean;
-  proposalId?: string | null;
+  proposalIds?: string[];
   proposalNote?: string;
   error?: string;
   expiration?: string | null;
@@ -41,6 +44,12 @@ export type ConfirmState = {
   continuing: boolean;
   batchCount: number;
   remaining: number;
+  nextCount: number;
+  proposalCount: number;
+  feePayerName: string;
+  feePayerId: string;
+  transferFromName: string;
+  transferFromId: string;
 };
 
 const PROPOSAL_WAIT = '交易已广播。提案编号要等它进入区块后才能查到，可以稍后重新查询。';
@@ -79,6 +88,10 @@ export function useBatchTool() {
 
   const [expirationChoice, setExpirationChoice] = useState<number | 'custom'>(24);
   const [customExpiration, setCustomExpiration] = useState('');
+  const [proposalSourceText, setProposalSourceText] = useState('');
+  const [proposalSource, setProposalSource] = useState<{ id: string; name: string } | null>(null);
+  const [proposalSourceError, setProposalSourceError] = useState<string | null>(null);
+  const [proposalSourceChecking, setProposalSourceChecking] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [running, setRunning] = useState(false);
@@ -225,6 +238,37 @@ export function useBatchTool() {
   }, [activeChainId, resolveNow]);
 
   useEffect(() => {
+    const text = proposalSourceText.trim();
+    if (!text) return;
+    const client = nodeRef.current;
+    if (!client || !nodeReadyRef.current) {
+      setProposalSource(null);
+      setProposalSourceChecking(true);
+      setProposalSourceError(null);
+      return;
+    }
+    let cancelled = false;
+    setProposalSourceChecking(true);
+    const timer = window.setTimeout(() => {
+      void lookupAccount(client, text).then((account) => {
+        if (cancelled) return;
+        setProposalSource(account);
+        setProposalSourceError(null);
+        setProposalSourceChecking(false);
+      }).catch((error: unknown) => {
+        if (cancelled) return;
+        setProposalSource(null);
+        setProposalSourceError(errorMessage(error));
+        setProposalSourceChecking(false);
+      });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [proposalSourceText, activeChainId, nodeSession]);
+
+  useEffect(() => {
     if (!running) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
@@ -284,6 +328,16 @@ export function useBatchTool() {
     if (hasSuccess && chunks.every((chunk) => chunk.status === 'success')) return '这批名单已经全部提交。';
     if (hasSuccess && batchMode && batchMode !== mode) return '请沿用已经开始的方式，完成剩余批次。';
     if (hasSuccess && batchPayer && accountId !== batchPayer) return '请把付款账户改回开始提交时的那个账户，再继续剩余批次。';
+    if (mode === 'proposal' && proposalSourceText.trim()) {
+      if (proposalSourceChecking) return '正在核对转出账户';
+      if (proposalSourceError) return proposalSourceError;
+      if (!proposalSource) return '请先确认转出账户存在';
+    }
+    if (mode === 'proposal' && hasSuccess) {
+      const expectedFrom = chunks.find((chunk) => chunk.transferFrom)?.transferFrom;
+      const currentFrom = proposalSource?.id ?? accountId;
+      if (expectedFrom && currentFrom !== expectedFrom) return '请把转出账户改回开始提交时的账户，再继续剩余批次。';
+    }
     if (mode === 'proposal' && expiration.error) return expiration.error;
     return null;
   }
@@ -388,8 +442,15 @@ export function useBatchTool() {
       return;
     }
     const continuing = hasSuccess;
-    const batchCount = continuing ? chunks.length : Math.ceil(validRows.length / CHUNK_SIZE);
+    const size = batchSize(mode);
+    const batchCount = continuing ? chunks.length : Math.ceil(validRows.length / size);
     const remaining = continuing ? chunks.filter((chunk) => chunk.status !== 'success').length : batchCount;
+    const nextChunk = continuing ? chunks.find((chunk) => chunk.status !== 'success') : undefined;
+    const nextCount = nextChunk ? nextChunk.count : Math.min(size, validRows.length);
+    const transferFromId = mode === 'proposal' ? (proposalSource?.id ?? accountId) : accountId;
+    const transferFromName = mode === 'proposal'
+      ? (proposalSource?.name ?? selectedAccount?.name ?? accountId)
+      : (selectedAccount?.name ?? accountId);
     setSubmitError(null);
     setConfirm({
       mode,
@@ -397,6 +458,12 @@ export function useBatchTool() {
       continuing,
       batchCount,
       remaining,
+      nextCount,
+      proposalCount: mode === 'proposal' ? Math.ceil(nextCount / WALLET_OPS_PER_LEVEL) : 0,
+      feePayerId: accountId,
+      feePayerName: selectedAccount?.name ?? accountId,
+      transferFromId,
+      transferFromName,
     });
   }
 
@@ -425,11 +492,16 @@ export function useBatchTool() {
       ));
     } else {
       batchIdRef.current += 1;
-      working = chunkItems(validRows, CHUNK_SIZE).map((group, index) => ({
+      const transferFrom = pending.transferFromId;
+      const transferFromName = pending.transferFromName;
+      working = chunkItems(validRows, batchSize(pending.mode)).map((group, index) => ({
         index,
         count: group.length,
         rows: group.map((row) => ({ ...row })),
         payer,
+        transferFrom,
+        transferFromName,
+        proposalCount: pending.mode === 'proposal' ? Math.ceil(group.length / WALLET_OPS_PER_LEVEL) : 0,
         status: 'pending' as const,
         expiration: pending.expiration,
       }));
@@ -443,14 +515,20 @@ export function useBatchTool() {
         working[index] = { ...working[index], status: 'awaiting', error: undefined };
         setChunks(working.map((chunk) => ({ ...chunk })));
         try {
-          const operations = operationsForChunk(pending.mode, working[index].payer, working[index].rows, pending.expiration);
+          const operations = operationsForChunk(
+            pending.mode,
+            working[index].payer,
+            working[index].transferFrom,
+            working[index].rows,
+            pending.expiration,
+          );
           const result = await signAndBroadcast(provider, operations);
           working[index] = {
             ...working[index],
             status: 'success',
             txid: result.txid,
             broadcasted: result.broadcasted,
-            proposalId: null,
+            proposalIds: [],
             expiration: pending.expiration,
             error: undefined,
           };
@@ -461,16 +539,18 @@ export function useBatchTool() {
             const snapshot = working[index].rows;
             const reader = nodeRef.current;
             const expirationTime = pending.expiration;
+            const transferFrom = working[index].transferFrom;
+            const expected = working[index].proposalCount;
             if (reader) {
-              void pollProposalId(reader, working[index].payer, expirationTime, working[index].payer, snapshot, {
+              void pollProposalIds(reader, transferFrom, expirationTime, transferFrom, chunkItems(snapshot, WALLET_OPS_PER_LEVEL), {
                 cancelled: () => batchIdRef.current !== batchId,
-              }).then((id) => {
+              }).then((ids) => {
                 if (batchIdRef.current !== batchId) return;
                 setChunks((current) => current.map((chunk) => {
                   if (chunk.index !== chunkIndex) return chunk;
-                  return id
-                    ? { ...chunk, proposalId: id, proposalNote: undefined }
-                    : { ...chunk, proposalId: null, proposalNote: PROPOSAL_WAIT };
+                  return ids.length > 0 && ids.length === expected
+                    ? { ...chunk, proposalIds: ids, proposalNote: undefined }
+                    : { ...chunk, proposalIds: ids, proposalNote: ids.length > 0 ? `已查到 ${ids.length} / ${expected} 个提案编号。${PROPOSAL_WAIT}` : PROPOSAL_WAIT };
                 }));
               });
             }
@@ -497,15 +577,16 @@ export function useBatchTool() {
     setChunks((current) => current.map((item) => (
       item.index === index ? { ...item, proposalNote: '正在查询提案编号…' } : item
     )));
-    const id = await pollProposalId(reader, chunk.payer, chunk.expiration, chunk.payer, chunk.rows, {
+    const ids = await pollProposalIds(reader, chunk.transferFrom, chunk.expiration, chunk.transferFrom, chunkItems(chunk.rows, WALLET_OPS_PER_LEVEL), {
       attempts: 3,
       pause: () => new Promise((resolve) => setTimeout(resolve, 2000)),
     });
     setChunks((current) => current.map((item) => {
       if (item.index !== index) return item;
-      return id
-        ? { ...item, proposalId: id, proposalNote: undefined }
-        : { ...item, proposalNote: '还没有查到提案编号。交易可能尚未进入区块，可以稍后再查。' };
+      const complete = ids.length > 0 && ids.length === item.proposalCount;
+      return complete
+        ? { ...item, proposalIds: ids, proposalNote: undefined }
+        : { ...item, proposalIds: ids, proposalNote: ids.length > 0 ? `已查到 ${ids.length} / ${item.proposalCount} 个提案编号。可以稍后再查。` : '还没有查到提案编号。交易可能尚未进入区块，可以稍后再查。' };
     }));
   }
 
@@ -540,7 +621,21 @@ export function useBatchTool() {
     validCount: validRows.length,
     invalidCount,
     checkingCount,
-    chunkCount: hasSuccess ? chunks.length : Math.ceil(validRows.length / CHUNK_SIZE),
+    chunkCount: hasSuccess ? chunks.length : Math.ceil(validRows.length / batchSize('transfer')),
+    directBatches: Math.ceil(validRows.length / batchSize('transfer')),
+    proposalBatches: Math.ceil(validRows.length / batchSize('proposal')),
+    proposalSourceText,
+    setProposalSourceText: (value: string) => {
+      setProposalSourceText(value);
+      if (!value.trim()) {
+        setProposalSource(null);
+        setProposalSourceError(null);
+        setProposalSourceChecking(false);
+      }
+    },
+    proposalSource,
+    proposalSourceError,
+    proposalSourceChecking,
     totals,
     loadText,
     removeRow,

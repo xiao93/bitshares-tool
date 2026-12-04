@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { formatInteger, toInteger } from './amount.ts';
-import { chunkItems } from './chunk.ts';
+import { chunkItems, PROPOSAL_BATCH } from './chunk.ts';
 import { parseCsv } from './csv.ts';
 import { expirationError, expirationFromHours, expirationFromLocalInput } from './expiration.ts';
 import { operationsForChunk } from './ops.ts';
-import { findProposalId, pollProposalId, proposalMatches } from './proposal.ts';
-import { assignChunks, resolveRows, totalsByAsset, type ResolvedRow } from './rows.ts';
+import { findProposalId, findProposalIds, pollProposalId, proposalMatches } from './proposal.ts';
+import { assignChunks, lookupAccount, resolveRows, totalsByAsset, type ResolvedRow } from './rows.ts';
 import type { ChainReader } from './node.ts';
 import { SAMPLE_CSV } from './sample.ts';
 
@@ -145,6 +145,19 @@ describe('resolution and chunking', () => {
     ]);
   });
 
+  it('looks up an account by name or id', async () => {
+    const reader: ChainReader = {
+      url: null,
+      async call(_method, params) {
+        const key = (params[0] as string[])[0];
+        if (key === 'alice' || key === '1.2.8') return [{ id: '1.2.8', name: 'alice' }];
+        return [null];
+      },
+    };
+    await expect(lookupAccount(reader, 'Alice')).resolves.toEqual({ id: '1.2.8', name: 'alice' });
+    await expect(lookupAccount(reader, 'missing')).rejects.toThrow(/不存在/);
+  });
+
   it('numbers only valid rows and splits every 10', () => {
     const rows = assignChunks(
       Array.from({ length: 11 }, (_, index) => okRow({ id: String(index), line: index + 1 })),
@@ -162,19 +175,39 @@ describe('operations and proposals', () => {
   it('builds transfer and proposal operations without a fee', () => {
     const silent = okRow({ memo: '' });
     const noted = okRow({ id: '2', memo: 'hello', toId: '1.2.30', amountInt: '1', assetId: '1.3.113' });
-    const transfers = operationsForChunk('transfer', '1.2.5', [silent, noted], null);
+    const transfers = operationsForChunk('transfer', '1.2.5', '1.2.5', [silent, noted], null);
     expect(transfers).toHaveLength(2);
     expect(transfers[0][1]).not.toHaveProperty('memo');
     expect(transfers[0][1]).not.toHaveProperty('fee');
     expect(transfers[1][1].memo).toBe('hello');
 
-    const [proposal] = operationsForChunk('proposal', '1.2.5', [silent], expirationFromHours(24, now));
+    const [proposal] = operationsForChunk('proposal', '1.2.5', '1.2.5', [silent], expirationFromHours(24, now));
     expect(proposal[0]).toBe('proposal_create');
     expect(proposal[1]).toMatchObject({
       fee_paying_account: '1.2.5',
       expiration_time: '2026-12-05T18:00:00',
     });
     expect(proposal[1].proposed_ops).toEqual([transfers[0]]);
+  });
+
+  it('packs up to 100 proposed transfers into one confirmation and keeps a different source', () => {
+    const rows = Array.from({ length: 25 }, (_, index) => okRow({
+      id: String(index),
+      toId: `1.2.${index + 10}`,
+      amountInt: String(index + 1),
+    }));
+    const ops = operationsForChunk('proposal', '1.2.5', '1.2.9', rows, '2026-12-05T18:00:00');
+    expect(ops).toHaveLength(3);
+    expect(ops.every((op) => op[0] === 'proposal_create')).toBe(true);
+    expect(ops[0][1].fee_paying_account).toBe('1.2.5');
+    const firstInner = ops[0][1].proposed_ops as [string, { from: string }][];
+    const lastInner = ops[2][1].proposed_ops as unknown[];
+    expect(firstInner).toHaveLength(10);
+    expect(firstInner[0][1].from).toBe('1.2.9');
+    expect(lastInner).toHaveLength(5);
+    expect(() => operationsForChunk('proposal', '1.2.5', '1.2.9', Array.from({ length: PROPOSAL_BATCH + 1 }, (_, index) => okRow({ id: String(index) })), '2026-12-05T18:00:00')).toThrow(/100/);
+    expect(() => operationsForChunk('transfer', '1.2.5', '1.2.9', [okRow()], null)).toThrow(/只能从当前连接的账户/);
+    expect(() => operationsForChunk('transfer', '1.2.5', '1.2.5', Array.from({ length: 11 }, (_, index) => okRow({ id: String(index) })), null)).toThrow(/10/);
   });
 
   it('rejects an expiration that is too soon or too far', () => {
@@ -197,6 +230,17 @@ describe('operations and proposals', () => {
     };
     expect(proposalMatches(stored, '2026-12-05T18:00:00', '1.2.5', [row])).toBe(true);
     expect(findProposalId([stored, { ...stored, id: '1.10.7' }], '2026-12-05T18:00:00', '1.2.5', [row])).toBe('1.10.42');
+    const other = {
+      ...stored,
+      id: '1.10.43',
+      proposed_transaction: {
+        operations: [
+          [0, { from: '1.2.5', to: '1.2.21', amount: { amount: '1', asset_id: '1.3.0' }, extensions: [] }],
+        ],
+      },
+    };
+    const second = okRow({ toId: '1.2.21', amountInt: '1' });
+    expect(findProposalIds([stored, other], '2026-12-05T18:00:00', '1.2.5', [[row], [second]])).toEqual(['1.10.42', '1.10.43']);
 
     let calls = 0;
     const reader: ChainReader = {

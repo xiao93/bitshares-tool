@@ -1,5 +1,5 @@
 import { amountFailure, formatInteger, normalizeAmount, toInteger } from './amount.ts';
-import { CHUNK_SIZE } from './chunk.ts';
+import { WALLET_OPS_PER_LEVEL } from './chunk.ts';
 import { errorMessage } from './errors.ts';
 import type { ParsedRow } from './csv.ts';
 import type { ChainReader } from './node.ts';
@@ -83,7 +83,20 @@ function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
 
-export function assignChunks(rows: ResolvedRow[], size = CHUNK_SIZE): ResolvedRow[] {
+export async function lookupAccount(reader: ChainReader, input: string): Promise<{ id: string; name: string }> {
+  const raw = input.trim();
+  if (!raw) throw new Error('请填写转出账户');
+  const key = ACCOUNT_ID.test(raw) ? raw : raw.toLowerCase();
+  if (!ACCOUNT_ID.test(key) && !ACCOUNT_NAME.test(key)) throw new Error(`账户格式不正确：${raw}`);
+  const result = await reader.call('get_accounts', [[key], false]);
+  const object = Array.isArray(result) ? result[0] : null;
+  if (!object || typeof object !== 'object' || !('id' in object) || !('name' in object) || !object.id || !object.name) {
+    throw new Error(`账户不存在：${raw}`);
+  }
+  return { id: String(object.id), name: String(object.name) };
+}
+
+export function assignChunks(rows: ResolvedRow[], size = WALLET_OPS_PER_LEVEL): ResolvedRow[] {
   let chunk = 0;
   let used = 0;
   return rows.map((row) => {

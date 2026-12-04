@@ -79,6 +79,60 @@ export function findProposalId(
   return bestId;
 }
 
+export function findProposalIds(
+  list: unknown,
+  expiration: string,
+  from: string,
+  groups: readonly (readonly ResolvedRow[])[],
+): string[] {
+  if (!Array.isArray(list)) return [];
+  const used = new Set<string>();
+  const ids: string[] = [];
+  for (const group of groups) {
+    let bestId: string | null = null;
+    let bestNumber = -1;
+    for (const item of list) {
+      const id = String(asRecord(item)?.id ?? '');
+      if (!id || used.has(id) || !proposalMatches(item, expiration, from, group)) continue;
+      const number = Number(id.split('.')[2] ?? NaN);
+      const rank = Number.isFinite(number) ? number : 0;
+      if (!bestId || rank >= bestNumber) {
+        bestId = id;
+        bestNumber = rank;
+      }
+    }
+    if (!bestId) continue;
+    used.add(bestId);
+    ids.push(bestId);
+  }
+  return ids;
+}
+
+export async function pollProposalIds(
+  reader: ChainReader,
+  accountId: string,
+  expiration: string,
+  from: string,
+  groups: readonly (readonly ResolvedRow[])[],
+  options?: { attempts?: number; pause?: () => Promise<void>; cancelled?: () => boolean },
+): Promise<string[]> {
+  const attempts = options?.attempts ?? 8;
+  const pause = options?.pause ?? (() => new Promise((resolve) => setTimeout(resolve, 3000)));
+  let found: string[] = [];
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (options?.cancelled?.()) return found;
+    try {
+      const list = await reader.call('get_proposed_transactions', [accountId]);
+      found = findProposalIds(list, expiration, from, groups);
+      if (found.length === groups.length) return found;
+    } catch {
+      /* try again until the transaction is in a block, or the attempts run out */
+    }
+    if (attempt < attempts - 1) await pause();
+  }
+  return found;
+}
+
 export async function pollProposalId(
   reader: ChainReader,
   accountId: string,
