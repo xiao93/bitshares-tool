@@ -158,14 +158,14 @@ describe('resolution and chunking', () => {
     await expect(lookupAccount(reader, 'missing')).rejects.toThrow(/不存在/);
   });
 
-  it('numbers only valid rows and splits every 10', () => {
+  it('numbers only valid rows and splits every proposal confirmation', () => {
     const rows = assignChunks(
-      Array.from({ length: 11 }, (_, index) => okRow({ id: String(index), line: index + 1 })),
+      Array.from({ length: 2101 }, (_, index) => okRow({ id: String(index), line: index + 1 })),
     );
     expect(rows[0].chunk).toBe(1);
-    expect(rows[9].chunk).toBe(1);
-    expect(rows[10].chunk).toBe(2);
-    expect(chunkItems(rows, 10)).toHaveLength(2);
+    expect(rows[2099].chunk).toBe(1);
+    expect(rows[2100].chunk).toBe(2);
+    expect(chunkItems(rows, 10)).toHaveLength(211);
   });
 });
 
@@ -190,22 +190,24 @@ describe('operations and proposals', () => {
     expect(proposal[1].proposed_ops).toEqual([transfers[0]]);
   });
 
-  it('packs up to 100 proposed transfers into one confirmation and keeps a different source', () => {
+  it('puts up to 2100 proposed transfers in one proposal and keeps a different source', () => {
     const rows = Array.from({ length: 25 }, (_, index) => okRow({
       id: String(index),
       toId: `1.2.${index + 10}`,
       amountInt: String(index + 1),
     }));
     const ops = operationsForChunk('proposal', '1.2.5', '1.2.9', rows, '2026-12-05T18:00:00');
-    expect(ops).toHaveLength(3);
-    expect(ops.every((op) => op[0] === 'proposal_create')).toBe(true);
+    expect(ops).toHaveLength(1);
+    expect(ops[0][0]).toBe('proposal_create');
     expect(ops[0][1].fee_paying_account).toBe('1.2.5');
-    const firstInner = ops[0][1].proposed_ops as [string, { from: string }][];
-    const lastInner = ops[2][1].proposed_ops as unknown[];
-    expect(firstInner).toHaveLength(10);
-    expect(firstInner[0][1].from).toBe('1.2.9');
-    expect(lastInner).toHaveLength(5);
-    expect(() => operationsForChunk('proposal', '1.2.5', '1.2.9', Array.from({ length: PROPOSAL_BATCH + 1 }, (_, index) => okRow({ id: String(index) })), '2026-12-05T18:00:00')).toThrow(/100/);
+    const inner = ops[0][1].proposed_ops as [string, { from: string }][];
+    expect(inner).toHaveLength(25);
+    expect(inner[0][1].from).toBe('1.2.9');
+    const full = Array.from({ length: PROPOSAL_BATCH }, (_, index) => okRow({ id: `p${index}` }));
+    const fullOps = operationsForChunk('proposal', '1.2.5', '1.2.9', full, '2026-12-05T18:00:00');
+    expect(fullOps).toHaveLength(1);
+    expect(fullOps[0][1].proposed_ops).toHaveLength(2100);
+    expect(() => operationsForChunk('proposal', '1.2.5', '1.2.9', [...full, okRow({ id: 'extra' })], '2026-12-05T18:00:00')).toThrow(/2100/);
     expect(() => operationsForChunk('transfer', '1.2.5', '1.2.9', [okRow()], null)).toThrow(/只能从当前连接的账户/);
     const direct = Array.from({ length: 2100 }, (_, index) => okRow({ id: `d${index}` }));
     expect(operationsForChunk('transfer', '1.2.5', '1.2.5', direct, null)).toHaveLength(2100);
@@ -231,16 +233,15 @@ describe('operations and proposals', () => {
       transferFrom: '1.2.17',
       expiration: '2026-12-05T18:00:00',
     });
-    expect(proposed).toHaveLength(10);
-    expect(proposed.every((op) => op[0] === 'proposal_create')).toBe(true);
+    expect(proposed).toHaveLength(1);
+    expect(proposed[0][0]).toBe('proposal_create');
     expect(proposed[0][1]).toMatchObject({
       fee_paying_account: '1.2.x',
       expiration_time: '2026-12-05T18:00:00',
     });
     const inner = proposed[0][1].proposed_ops as [string, { from: string }][];
-    expect(inner).toHaveLength(10);
+    expect(inner).toHaveLength(120);
     expect(inner[0][1].from).toBe('1.2.17');
-    expect((proposed[9][1].proposed_ops as unknown[])).toHaveLength(10);
   });
 
   it('wraps one operation in proposal_create', () => {

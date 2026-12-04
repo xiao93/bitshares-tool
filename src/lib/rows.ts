@@ -1,5 +1,5 @@
 import { amountFailure, formatInteger, normalizeAmount, toInteger } from './amount.ts';
-import { WALLET_OPS_PER_LEVEL } from './chunk.ts';
+import { PROPOSAL_BATCH } from './chunk.ts';
 import { errorMessage } from './errors.ts';
 import type { ParsedRow } from './csv.ts';
 import type { ChainReader } from './node.ts';
@@ -96,7 +96,7 @@ export async function lookupAccount(reader: ChainReader, input: string): Promise
   return { id: String(object.id), name: String(object.name) };
 }
 
-export function assignChunks(rows: ResolvedRow[], size = WALLET_OPS_PER_LEVEL): ResolvedRow[] {
+export function assignChunks(rows: ResolvedRow[], size = PROPOSAL_BATCH): ResolvedRow[] {
   let chunk = 0;
   let used = 0;
   return rows.map((row) => {

@@ -39,7 +39,7 @@ const REASONS: Record<string, [string, string]> = {
   slippage: ['滑点必须是 0 到 10000 的整数，100 表示 1%。', 'Slippage must be an integer from 0 to 10000, where 100 means 1%.'],
   none: ['先勾选要换的币。', 'Select at least one coin.'],
   account: ['请连接钱包后再签名。直接兑换必须是持有这些币的账户；提案的手续费可以由当前连接的账户支付。', 'Connect a wallet before signing. A direct swap must be signed by the account that holds the coins. A proposal fee can be paid by the connected account.'],
-  pack: ['一次提案最多包进 10 笔流动池兑换。', 'One proposal can hold at most 10 pool swaps.'],
+  pack: [`一次最多包进 ${DUST_PACK} 笔流动池兑换。`, `One pack can hold at most ${DUST_PACK} pool swaps.`],
   not_pool: ['提案里只能有流动池兑换。', 'A proposal here can only contain pool swaps.'],
 };
 
@@ -438,8 +438,8 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
         <h3 className="text-sm font-medium">{t('proposal')}</h3>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
           {bi(
-            '把这一包流动池兑换放进 proposal_create。到期至少 30 分钟、最长 30 天。提案手续费由当前连接的钱包支付；没连接时预览写成 1.2.x。里面的兑换账户仍是持有这些币的账户。直接签名必须由持有人自己完成。提案可以由另一个账户发起，持有人批准后才会兑换。两跳的两笔操作留在同一个提案里。一次提案最多 10 笔。',
-            'Wrap this pack of pool swaps in proposal_create. Expiration is at least 30 minutes and at most 30 days ahead. The connected wallet pays the proposal fee; without a wallet the preview uses 1.2.x. The swaps inside still belong to the account that holds the coins. Direct signing must be done by that holder. A different account may create the proposal, and the swaps run only after the holder approves. A two-pool hop stays in the same proposal. One proposal holds at most 10 swaps.',
+            `把这一包流动池兑换放进 proposal_create。到期至少 30 分钟、最长 30 天。提案手续费由当前连接的钱包支付；没连接时预览写成 1.2.x。里面的兑换账户仍是持有这些币的账户。直接签名必须由持有人自己完成。提案可以由另一个账户发起，持有人批准后才会兑换。两跳的两笔操作留在同一个提案里。直接签名和提案都最多 ${DUST_PACK} 笔。`,
+            `Wrap this pack of pool swaps in proposal_create. Expiration is at least 30 minutes and at most 30 days ahead. The connected wallet pays the proposal fee; without a wallet the preview uses 1.2.x. The swaps inside still belong to the account that holds the coins. Direct signing must be done by that holder. A different account may create the proposal, and the swaps run only after the holder approves. A two-pool hop stays in the same proposal. Direct signing and proposals both hold at most ${DUST_PACK} swaps.`,
           )}
         </p>
         <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={t('duration')}>

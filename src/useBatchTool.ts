@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { parseCsv, type ParsedRow } from './lib/csv.ts';
-import { batchSize, chunkItems, WALLET_OPS_PER_LEVEL } from './lib/chunk.ts';
+import { batchSize, chunkItems, PROPOSAL_BATCH } from './lib/chunk.ts';
 import { errorMessage } from './lib/errors.ts';
 import { expirationError, expirationFromHours, expirationFromLocalInput, formatExpiration } from './lib/expiration.ts';
 import { MAINNET_CHAIN_ID, networkOf } from './lib/networks.ts';
@@ -485,7 +485,7 @@ export function useBatchTool() {
       batchCount,
       remaining,
       nextCount,
-      proposalCount: mode === 'proposal' ? Math.ceil(nextCount / WALLET_OPS_PER_LEVEL) : 0,
+      proposalCount: mode === 'proposal' ? Math.ceil(nextCount / PROPOSAL_BATCH) : 0,
       feePayerId: accountId,
       feePayerName: selectedAccount?.name ?? accountId,
       transferFromId,
@@ -527,7 +527,7 @@ export function useBatchTool() {
         payer,
         transferFrom,
         transferFromName,
-        proposalCount: pending.mode === 'proposal' ? Math.ceil(group.length / WALLET_OPS_PER_LEVEL) : 0,
+        proposalCount: pending.mode === 'proposal' ? Math.ceil(group.length / PROPOSAL_BATCH) : 0,
         status: 'pending' as const,
         expiration: pending.expiration,
       }));
@@ -568,7 +568,7 @@ export function useBatchTool() {
             const transferFrom = working[index].transferFrom;
             const expected = working[index].proposalCount;
             if (reader) {
-              void pollProposalIds(reader, transferFrom, expirationTime, transferFrom, chunkItems(snapshot, WALLET_OPS_PER_LEVEL), {
+              void pollProposalIds(reader, transferFrom, expirationTime, transferFrom, chunkItems(snapshot, PROPOSAL_BATCH), {
                 cancelled: () => batchIdRef.current !== batchId,
               }).then((ids) => {
                 if (batchIdRef.current !== batchId) return;
@@ -603,7 +603,7 @@ export function useBatchTool() {
     setChunks((current) => current.map((item) => (
       item.index === index ? { ...item, proposalNote: '正在查询提案编号…' } : item
     )));
-    const ids = await pollProposalIds(reader, chunk.transferFrom, chunk.expiration, chunk.transferFrom, chunkItems(chunk.rows, WALLET_OPS_PER_LEVEL), {
+    const ids = await pollProposalIds(reader, chunk.transferFrom, chunk.expiration, chunk.transferFrom, chunkItems(chunk.rows, PROPOSAL_BATCH), {
       attempts: 3,
       pause: () => new Promise((resolve) => setTimeout(resolve, 2000)),
     });

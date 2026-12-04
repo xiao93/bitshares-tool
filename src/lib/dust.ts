@@ -5,14 +5,13 @@ import {
   type MarketFeeSpec,
   type PoolState,
 } from './amm.ts';
-import { WALLET_OPS_PER_LEVEL } from './chunk.ts';
 import { expirationError } from './expiration.ts';
 import { PLACEHOLDER_ACCOUNT, proposalCreateOperation, type Operation } from './ops.ts';
 
 export const CORE_ASSET_ID = '1.3.0';
 
-/** CubWallet rejects a transaction with more than 10 operations. */
-export const DUST_PACK = WALLET_OPS_PER_LEVEL;
+/** One direct transaction or one proposal holds at most this many pool swaps. */
+export const DUST_PACK = 100;
 
 export type QuotedPool = { id: string; state: PoolState };
 

@@ -1,4 +1,4 @@
-import { batchSize, chunkItems, DIRECT_BATCH, PROPOSAL_BATCH, WALLET_OPS_PER_LEVEL } from './chunk.ts';
+import { batchSize, DIRECT_BATCH, PROPOSAL_BATCH } from './chunk.ts';
 import type { ResolvedRow } from './rows.ts';
 
 export type Operation = [string, Record<string, unknown>];
@@ -13,7 +13,7 @@ export function proposalCreateOperation(
 ): Operation {
   if (!expirationTime) throw new Error('缺少提议到期时间');
   if (proposedOps.length === 0) throw new Error('提议里没有操作');
-  if (proposedOps.length > WALLET_OPS_PER_LEVEL) throw new Error(`一个提议最多 ${WALLET_OPS_PER_LEVEL} 个操作`);
+  if (proposedOps.length > PROPOSAL_BATCH) throw new Error(`一个提议最多 ${PROPOSAL_BATCH} 个操作`);
   return [
     'proposal_create',
     {
@@ -44,7 +44,7 @@ export function proposalOperation(
   expirationTime: string,
 ): Operation {
   if (rows.length === 0) throw new Error('提议里没有转账');
-  if (rows.length > WALLET_OPS_PER_LEVEL) throw new Error(`一个提议最多 ${WALLET_OPS_PER_LEVEL} 笔转账`);
+  if (rows.length > PROPOSAL_BATCH) throw new Error(`一个提议最多 ${PROPOSAL_BATCH} 笔转账`);
   return proposalCreateOperation(feePayer, expirationTime, rows.map((row) => transferOperation(transferFrom, row)));
 }
 
@@ -75,7 +75,5 @@ export function operationsForChunk(
     return rows.map((row) => transferOperation(feePayer, row));
   }
   if (rows.length > PROPOSAL_BATCH) throw new Error(`提议每次确认最多 ${PROPOSAL_BATCH} 笔`);
-  const groups = chunkItems(rows, WALLET_OPS_PER_LEVEL);
-  if (groups.length > WALLET_OPS_PER_LEVEL) throw new Error(`一次确认最多 ${WALLET_OPS_PER_LEVEL} 个提议`);
-  return groups.map((group) => proposalOperation(feePayer, transferFrom, group, expirationTime ?? ''));
+  return [proposalOperation(feePayer, transferFrom, rows, expirationTime ?? '')];
 }

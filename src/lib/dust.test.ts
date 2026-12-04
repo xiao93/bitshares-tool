@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MarketFeeSpec, PoolState } from './amm.ts';
 import { expirationFromHours } from './expiration.ts';
-import { choosePoolPlan, packDustPlans, wrapDustProposal, type QuotedPool } from './dust.ts';
+import { DUST_PACK, choosePoolPlan, packDustPlans, wrapDustProposal, type QuotedPool } from './dust.ts';
+import type { Operation } from './ops.ts';
 
 const noFee: MarketFeeSpec = { enabled: false, makerPercent: 0, takerPercent: 0, maxFee: 0n };
 const core = '1.3.0';
@@ -97,6 +98,22 @@ describe('dust to BTS', () => {
     expect(mixed.operations).toHaveLength(10);
     expect(mixed.packed).toBe(5);
     expect(mixed.remaining).toBe(1);
+
+    const many = Array.from({ length: DUST_PACK + 1 }, () => direct);
+    const capped = packDustPlans({ account: '1.2.5', plans: many });
+    expect(capped.ok).toBe(true);
+    if (!capped.ok) return;
+    expect(capped.operations).toHaveLength(DUST_PACK);
+    expect(capped.remaining).toBe(1);
+    const hops = Array.from({ length: 51 }, () => hop);
+    const hopPack = packDustPlans({ account: '1.2.5', plans: hops });
+    expect(hopPack.ok).toBe(true);
+    if (!hopPack.ok) return;
+    expect(hopPack.operations).toHaveLength(100);
+    expect(hopPack.packed).toBe(50);
+    expect(hopPack.remaining).toBe(1);
+    expect(hopPack.operations[98][1]).toMatchObject({ pool: '1.19.5' });
+    expect(hopPack.operations[99][1]).toMatchObject({ pool: '1.19.6' });
   });
 
   it('wraps the packed pool swaps in one proposal without splitting a two-hop', () => {
@@ -135,6 +152,23 @@ describe('dust to BTS', () => {
     expect(inner.map((op) => op[0])).toEqual(['liquidity_pool_exchange', 'liquidity_pool_exchange', 'liquidity_pool_exchange']);
     expect(inner.every((op) => op[1].account === '1.2.9')).toBe(true);
     expect(inner.map((op) => op[1].pool)).toEqual(['1.19.2', '1.19.5', '1.19.6']);
+    const hundred = Array.from({ length: DUST_PACK }, (_, index): Operation => ['liquidity_pool_exchange', {
+      account: '1.2.9', pool: '1.19.2', amount_to_sell: { amount: String(index + 1), asset_id: coin },
+      min_to_receive: { amount: '1', asset_id: core }, extensions: [],
+    }]);
+    const wide = wrapDustProposal({
+      feePayer: '1.2.5', allowPlaceholder: false, expiration: expirationFromHours(24, now), operations: hundred, now,
+    });
+    expect(wide.ok).toBe(true);
+    if (!wide.ok) return;
+    expect(wide.operation[1].proposed_ops).toHaveLength(DUST_PACK);
+    const tooMany = wrapDustProposal({
+      feePayer: '1.2.5', allowPlaceholder: false, expiration: expirationFromHours(24, now),
+      operations: [...hundred, hundred[0]], now,
+    });
+    expect(tooMany.ok).toBe(false);
+    if (tooMany.ok) return;
+    expect(tooMany.errors).toContain('pack');
     const tooSoon = wrapDustProposal({
       feePayer: '1.2.5',
       allowPlaceholder: false,

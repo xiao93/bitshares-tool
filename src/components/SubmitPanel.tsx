@@ -173,7 +173,7 @@ export function SubmitPanel({ tool }: { tool: BatchTool }) {
               <p>{t('nextBatch', { n: tool.confirm.nextCount })}</p>
               {tool.confirm.mode === 'proposal' ? (
                 <>
-                  <p>{t('proposalPack', { n: tool.confirm.proposalCount })}</p>
+                  <p>{t('proposalPack', { n: tool.confirm.proposalCount, limit: PROPOSAL_BATCH })}</p>
                   <p>{t('feeLine', { name: tool.confirm.feePayerName, id: tool.confirm.feePayerId })}</p>
                   <p>{t('fromLine', { name: tool.confirm.transferFromName, id: tool.confirm.transferFromId })}</p>
                 </>
