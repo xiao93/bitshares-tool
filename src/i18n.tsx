@@ -7,6 +7,8 @@ const STRINGS = {
   subtitle: ['用 CubWallet 签名。本页不接触私钥。', 'Signed with CubWallet. This page never sees your keys.'],
   langZh: ['中文', '中文'],
   langEn: ['EN', 'EN'],
+  day: ['白天', 'Day'],
+  night: ['晚上', 'Night'],
   apiConnecting: ['API 连接中', 'API connecting'],
   apiConnected: ['API 已连接', 'API connected'],
   apiDown: ['API 未连接', 'API disconnected'],

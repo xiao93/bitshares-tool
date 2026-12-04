@@ -5,11 +5,13 @@ import { SubmitPanel } from './components/SubmitPanel.tsx';
 import { WalletCorner } from './components/WalletPanel.tsx';
 import { DIRECT_BATCH, PROPOSAL_BATCH } from './lib/chunk.ts';
 import { useI18n } from './i18n.tsx';
+import { useTheme } from './theme.tsx';
 import { useBatchTool } from './useBatchTool.ts';
 
 export default function App() {
   const tool = useBatchTool();
   const { t, lang, setLang } = useI18n();
+  const { theme, setTheme } = useTheme();
   const apiLabel = !tool.nodeReady && tool.nodeError
     ? t('apiDown')
     : tool.nodeReady
@@ -24,10 +26,17 @@ export default function App() {
           <p className="mt-1 text-sm text-muted-foreground">{t('subtitle')}</p>
         </div>
         <div className="ml-auto flex flex-col items-end gap-2">
-          <div className="flex items-center gap-2 text-sm">
-            <button type="button" className={lang === 'zh' ? 'font-medium underline' : ''} onClick={() => setLang('zh')}>{t('langZh')}</button>
-            <span aria-hidden="true">/</span>
-            <button type="button" className={lang === 'en' ? 'font-medium underline' : ''} onClick={() => setLang('en')}>{t('langEn')}</button>
+          <div className="flex items-center gap-3 text-sm">
+            <div className="flex items-center gap-2">
+              <button type="button" className={theme === 'day' ? 'font-medium underline' : ''} aria-pressed={theme === 'day'} onClick={() => setTheme('day')}>{t('day')}</button>
+              <span aria-hidden="true">/</span>
+              <button type="button" className={theme === 'night' ? 'font-medium underline' : ''} aria-pressed={theme === 'night'} onClick={() => setTheme('night')}>{t('night')}</button>
+            </div>
+            <div className="flex items-center gap-2">
+              <button type="button" className={lang === 'zh' ? 'font-medium underline' : ''} onClick={() => setLang('zh')}>{t('langZh')}</button>
+              <span aria-hidden="true">/</span>
+              <button type="button" className={lang === 'en' ? 'font-medium underline' : ''} onClick={() => setLang('en')}>{t('langEn')}</button>
+            </div>
           </div>
           <p id="api-status" className="text-xs tabular-nums" role="status">
             {apiLabel}{tool.nodeReady && tool.apiPing !== null ? ` · ${t('apiPing', { ms: tool.apiPing })}` : ''}
