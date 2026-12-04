@@ -7,15 +7,30 @@ import {
   DUST_PACK,
   choosePoolPlan,
   packDustPlans,
+  wrapDustProposal,
   type DustPlan,
   type HopCandidate,
   type QuotedPool,
 } from '../lib/dust.ts';
+import { expirationError, expirationFromHours, expirationFromLocalInput, formatExpiration } from '../lib/expiration.ts';
 import { PLACEHOLDER_ACCOUNT, type Operation } from '../lib/ops.ts';
 import { useI18n } from '../i18n.tsx';
 import type { BatchTool } from '../useBatchTool.ts';
 
 const inputClass = 'mt-1.5 h-9 w-full border bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+const EXPIRATION_PRESETS = [
+  { hours: 1, key: 'hour1' },
+  { hours: 6, key: 'hour6' },
+  { hours: 24, key: 'hour24' },
+  { hours: 72, key: 'day3' },
+  { hours: 168, key: 'day7' },
+] as const;
+
+function localDateTimeValue(date: Date): string {
+  const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return shifted.toISOString().slice(0, 16);
+}
 
 const REASONS: Record<string, [string, string]> = {
   no_pool: ['没有只经过流动池就能换成 BTS 的路径。不会改走订单簿。', 'No liquidity-pool path to BTS. The order book is not used.'],
@@ -23,7 +38,9 @@ const REASONS: Record<string, [string, string]> = {
   amount: ['数量要大于 0，并且不能超过余额。', 'The amount must be greater than 0 and no more than the balance.'],
   slippage: ['滑点必须是 0 到 10000 的整数，100 表示 1%。', 'Slippage must be an integer from 0 to 10000, where 100 means 1%.'],
   none: ['先勾选要换的币。', 'Select at least one coin.'],
-  account: ['请连接持有这些币的钱包后再签名。', 'Connect the wallet that holds these coins before signing.'],
+  account: ['请连接钱包后再签名。直接兑换必须是持有这些币的账户；提案的手续费可以由当前连接的账户支付。', 'Connect a wallet before signing. A direct swap must be signed by the account that holds the coins. A proposal fee can be paid by the connected account.'],
+  pack: ['一次提案最多包进 10 笔流动池兑换。', 'One proposal can hold at most 10 pool swaps.'],
+  not_pool: ['提案里只能有流动池兑换。', 'A proposal here can only contain pool swaps.'],
 };
 
 type RawAsset = {
@@ -104,7 +121,7 @@ function parsePool(raw: Record<string, unknown>): QuotedPool | null {
 }
 
 export function DustPanel({ tool }: { tool: BatchTool }) {
-  const { lang, t } = useI18n();
+  const { lang, t, msg } = useI18n();
   const bi = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const reasonText = (code: string) => REASONS[code]?.[lang === 'en' ? 1 : 0] ?? code;
   const [accountText, setAccountText] = useState('');
@@ -117,7 +134,10 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [preview, setPreview] = useState('');
+  const [previewKind, setPreviewKind] = useState<'direct' | 'proposal' | null>(null);
   const [operations, setOperations] = useState<Operation[]>([]);
+  const [expirationChoice, setExpirationChoice] = useState<number | 'custom'>(24);
+  const [customExpiration, setCustomExpiration] = useState('');
   const [notice, setNotice] = useState<[string, string] | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [signing, setSigning] = useState(false);
@@ -130,9 +150,21 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
 
   function clearPreview() {
     setPreview('');
+    setPreviewKind(null);
     setOperations([]);
     setNotice(null);
     setTxid(null);
+  }
+
+  function chosenExpiration(): { value: string | null; error: string | null } {
+    if (expirationChoice === 'custom') {
+      if (!customExpiration) return { value: null, error: '请选择提议到期时间' };
+      const value = expirationFromLocalInput(customExpiration);
+      if (!value) return { value: null, error: '到期时间无效' };
+      return { value, error: expirationError(value) };
+    }
+    const value = expirationFromHours(expirationChoice);
+    return { value, error: expirationError(value) };
   }
 
   function planOf(coin: Coin): DustPlan {
@@ -254,6 +286,7 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
       setErrors(['none']);
       return;
     }
+    setPreviewKind('direct');
     setOperations(packed.operations);
     setPreview(JSON.stringify(packed.operations, null, 2));
     let bts = 0n;
@@ -270,7 +303,56 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
     ]);
   }
 
+  function selectedPlans(): { ok: true; packed: Extract<ReturnType<typeof packDustPlans>, { ok: true }> } | { ok: false; error: string } {
+    const selected = coins.filter((coin) => coin.selected).map((coin) => ({ coin, plan: planOf(coin) }));
+    if (selected.length === 0) return { ok: false, error: 'none' };
+    const blocked = selected.find((item) => !item.plan.ok);
+    if (blocked && !blocked.plan.ok) return { ok: false, error: blocked.plan.reason };
+    const packed = packDustPlans({ account: sellerId, plans: selected.map((item) => item.plan) });
+    if (!packed.ok) return { ok: false, error: packed.errors[0] ?? 'none' };
+    if (packed.operations.length === 0) return { ok: false, error: 'none' };
+    return { ok: true, packed };
+  }
+
+  function prepareProposal() {
+    clearPreview();
+    setErrors([]);
+    const expiration = chosenExpiration();
+    if (!expiration.value || expiration.error) {
+      setErrors([expiration.error ?? '到期时间无效']);
+      return null;
+    }
+    const ready = selectedPlans();
+    if (!ready.ok) {
+      setErrors([ready.error]);
+      return null;
+    }
+    const proposal = wrapDustProposal({
+      feePayer: tool.accountId ?? '',
+      allowPlaceholder: !tool.accountId,
+      expiration: expiration.value,
+      operations: ready.packed.operations,
+    });
+    if (!proposal.ok) {
+      setErrors(proposal.errors);
+      return null;
+    }
+    setPreviewKind('proposal');
+    setOperations([proposal.operation]);
+    setPreview(JSON.stringify(proposal.operation, null, 2));
+    const payer = String((proposal.operation[1] as { fee_paying_account?: string }).fee_paying_account ?? '');
+    setNotice([
+      `提案手续费由 ${payer} 支付，到期 ${expiration.value} UTC。里面 ${ready.packed.operations.length} 笔兑换仍从 ${sellerName || sellerId} 卖出。${payer !== sellerId ? '持有这些币的账户批准后才会执行。' : ''}${ready.packed.remaining > 0 ? `还有 ${ready.packed.remaining} 种留到下一次提案。` : ''}`,
+      `Proposal fee payer ${payer}, expires ${expiration.value} UTC. The ${ready.packed.operations.length} swap(s) still sell from ${sellerName || sellerId}. ${payer !== sellerId ? 'They run only after the holder approves. ' : ''}${ready.packed.remaining > 0 ? `${ready.packed.remaining} coin(s) wait for the next proposal.` : ''}`,
+    ]);
+    return proposal.operation;
+  }
+
   const swappable = coins.filter((coin) => planOf(coin).ok).length;
+  const expirationNow = chosenExpiration();
+  const expirationLocal = expirationNow.value ? formatExpiration(expirationNow.value).local : '';
+  const minExpiration = localDateTimeValue(new Date(Date.now() + 30 * 60 * 1000));
+  const maxExpiration = localDateTimeValue(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000));
 
   return (
     <section className="border-t py-6">
@@ -331,7 +413,7 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
       </ul>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button type="button" variant="outline" className="h-9" disabled={coins.length === 0} onClick={prepare}>{bi('生成预览', 'Build preview')}</Button>
-        <Button type="button" className="h-9" disabled={operations.length === 0 || !tool.accountId || tool.accountId !== sellerId || signing} onClick={() => void (async () => {
+        <Button type="button" className="h-9" disabled={previewKind !== 'direct' || operations.length === 0 || !tool.accountId || tool.accountId !== sellerId || signing} onClick={() => void (async () => {
           if (!tool.accountId || tool.accountId !== sellerId || operations.length === 0) {
             setErrors(['account']);
             return;
@@ -352,9 +434,57 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
           }
         })()}>{signing ? t('connecting') : bi('签名并广播', 'Sign and broadcast')}</Button>
       </div>
-      {sellerId && tool.accountId !== sellerId ? <p className="mt-2 text-xs text-muted-foreground">{bi('签名要求连接的钱包就是这个账户。现在只生成预览。', 'Signing requires the connected wallet to be this account. This is only a preview.')}</p> : null}
+      <div className="mt-6">
+        <h3 className="text-sm font-medium">{t('proposal')}</h3>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+          {bi(
+            '把这一包流动池兑换放进 proposal_create。到期至少 30 分钟、最长 30 天。提案手续费由当前连接的钱包支付；没连接时预览写成 1.2.x。里面的兑换账户仍是持有这些币的账户。直接签名必须由持有人自己完成。提案可以由另一个账户发起，持有人批准后才会兑换。两跳的两笔操作留在同一个提案里。一次提案最多 10 笔。',
+            'Wrap this pack of pool swaps in proposal_create. Expiration is at least 30 minutes and at most 30 days ahead. The connected wallet pays the proposal fee; without a wallet the preview uses 1.2.x. The swaps inside still belong to the account that holds the coins. Direct signing must be done by that holder. A different account may create the proposal, and the swaps run only after the holder approves. A two-pool hop stays in the same proposal. One proposal holds at most 10 swaps.',
+          )}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={t('duration')}>
+          {EXPIRATION_PRESETS.map((preset) => (
+            <Button key={preset.hours} type="button" variant={expirationChoice === preset.hours ? 'default' : 'outline'} className="h-8" aria-pressed={expirationChoice === preset.hours} onClick={() => setExpirationChoice(preset.hours)}>
+              {t(preset.key)}
+            </Button>
+          ))}
+          <Button type="button" variant={expirationChoice === 'custom' ? 'default' : 'outline'} className="h-8" aria-pressed={expirationChoice === 'custom'} onClick={() => setExpirationChoice('custom')}>{t('custom')}</Button>
+        </div>
+        {expirationChoice === 'custom' ? (
+          <input type="datetime-local" className="mt-2 h-9 max-w-xs border bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" min={minExpiration} max={maxExpiration} value={customExpiration} onChange={(event) => setCustomExpiration(event.target.value)} />
+        ) : null}
+        {expirationNow.error ? <p className="mt-1 text-xs">{msg(expirationNow.error)}</p> : (
+          expirationLocal ? <p className="mt-1 text-xs text-muted-foreground">{t('expires', { time: expirationLocal })}</p> : null
+        )}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button type="button" variant="outline" className="h-9" disabled={coins.length === 0} onClick={prepareProposal}>{bi('生成预览', 'Build preview')}</Button>
+          <Button type="button" variant="secondary" className="h-9" disabled={signing || previewKind !== 'proposal' || !preview || !tool.accountId} onClick={() => void (async () => {
+            if (!tool.accountId) {
+              setErrors(['account']);
+              return;
+            }
+            const operation = prepareProposal();
+            if (!operation) return;
+            const payer = (operation[1] as { fee_paying_account?: string }).fee_paying_account;
+            if (payer === PLACEHOLDER_ACCOUNT) {
+              setErrors(['account']);
+              return;
+            }
+            setSigning(true);
+            try {
+              const result = await tool.signOperations([operation]);
+              setTxid(result.txid);
+            } catch (error) {
+              setErrors([error instanceof Error ? error.message : String(error)]);
+            } finally {
+              setSigning(false);
+            }
+          })()}>{signing ? t('connecting') : t('signProposal')}</Button>
+        </div>
+      </div>
+      {sellerId && tool.accountId !== sellerId ? <p className="mt-2 text-xs text-muted-foreground">{bi('直接签名要求连接的钱包就是持有这些币的账户。提案可以由当前连接的账户发起，持有人批准后才会兑换。', 'Direct signing requires the connected wallet to be the holder. A proposal can be created by the connected account, and the swaps run only after the holder approves.')}</p> : null}
       {notice ? <p className="mt-2 text-sm">{notice[lang === 'en' ? 1 : 0]}</p> : null}
-      {errors.length > 0 ? <ul className="mt-2 list-disc pl-5 text-sm">{errors.map((error) => <li key={error}>{reasonText(error)}</li>)}</ul> : null}
+      {errors.length > 0 ? <ul className="mt-2 list-disc pl-5 text-sm">{errors.map((error) => <li key={error}>{REASONS[error] ? reasonText(error) : msg(error)}</li>)}</ul> : null}
       {preview ? <pre className="mt-3 overflow-x-auto border bg-card p-3 text-xs leading-5">{preview}</pre> : null}
       {txid ? <p className="mt-2 break-all font-mono text-xs">txid {txid}</p> : null}
     </section>

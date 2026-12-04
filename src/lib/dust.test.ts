@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MarketFeeSpec, PoolState } from './amm.ts';
-import { choosePoolPlan, packDustPlans, type QuotedPool } from './dust.ts';
+import { expirationFromHours } from './expiration.ts';
+import { choosePoolPlan, packDustPlans, wrapDustProposal, type QuotedPool } from './dust.ts';
 
 const noFee: MarketFeeSpec = { enabled: false, makerPercent: 0, takerPercent: 0, maxFee: 0n };
 const core = '1.3.0';
@@ -96,5 +97,51 @@ describe('dust to BTS', () => {
     expect(mixed.operations).toHaveLength(10);
     expect(mixed.packed).toBe(5);
     expect(mixed.remaining).toBe(1);
+  });
+
+  it('wraps the packed pool swaps in one proposal without splitting a two-hop', () => {
+    const now = Date.parse('2026-12-04T18:00:00Z');
+    const direct = choosePoolPlan({
+      sellAsset: coin, sellAmount: 1000n, sellFee: noFee, btsFee: noFee, slippage: 50,
+      directPools: [pool('1.19.2', coin, core, 1_000_000n, 1_000_000n)], hops: [],
+    });
+    const hop = choosePoolPlan({
+      sellAsset: coin, sellAmount: 1000n, sellFee: noFee, btsFee: noFee, slippage: 50,
+      directPools: [],
+      hops: [{
+        midAsset: mid, midFee: noFee,
+        first: pool('1.19.5', coin, mid, 1_000_000n, 1_000_000n),
+        second: pool('1.19.6', mid, core, 1_000_000n, 1_000_000n),
+      }],
+    });
+    const packed = packDustPlans({ account: '1.2.9', plans: [direct, hop] });
+    expect(packed.ok).toBe(true);
+    if (!packed.ok) return;
+    const proposal = wrapDustProposal({
+      feePayer: '',
+      allowPlaceholder: true,
+      expiration: expirationFromHours(24, now),
+      operations: packed.operations,
+      now,
+    });
+    expect(proposal.ok).toBe(true);
+    if (!proposal.ok) return;
+    expect(proposal.operation[0]).toBe('proposal_create');
+    expect(proposal.operation[1]).toMatchObject({
+      fee_paying_account: '1.2.x',
+      expiration_time: expirationFromHours(24, now),
+    });
+    const inner = proposal.operation[1].proposed_ops as [string, { account: string; pool: string }][];
+    expect(inner.map((op) => op[0])).toEqual(['liquidity_pool_exchange', 'liquidity_pool_exchange', 'liquidity_pool_exchange']);
+    expect(inner.every((op) => op[1].account === '1.2.9')).toBe(true);
+    expect(inner.map((op) => op[1].pool)).toEqual(['1.19.2', '1.19.5', '1.19.6']);
+    const tooSoon = wrapDustProposal({
+      feePayer: '1.2.5',
+      allowPlaceholder: false,
+      expiration: expirationFromHours(0.1, now),
+      operations: packed.operations,
+      now,
+    });
+    expect(tooSoon.ok).toBe(false);
   });
 });

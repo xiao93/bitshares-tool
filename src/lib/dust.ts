@@ -6,7 +6,8 @@ import {
   type PoolState,
 } from './amm.ts';
 import { WALLET_OPS_PER_LEVEL } from './chunk.ts';
-import type { Operation } from './ops.ts';
+import { expirationError } from './expiration.ts';
+import { PLACEHOLDER_ACCOUNT, proposalCreateOperation, type Operation } from './ops.ts';
 
 export const CORE_ASSET_ID = '1.3.0';
 
@@ -184,4 +185,26 @@ export function packDustPlans(input: {
     }
   }
   return { ok: true, operations, packed: packed.length, remaining: ready.length - packed.length };
+}
+
+/** One proposal holds the already packed pool swaps. A two-hop pair stays inside this proposal. */
+export function wrapDustProposal(input: {
+  feePayer: string;
+  allowPlaceholder: boolean;
+  expiration: string;
+  operations: readonly Operation[];
+  now?: number;
+}): { ok: true; operation: Operation } | { ok: false; errors: string[] } {
+  const feePayer = /^1\.2\.(?:0|[1-9]\d*)$/.test(input.feePayer)
+    ? input.feePayer
+    : input.allowPlaceholder && (input.feePayer === '' || input.feePayer === PLACEHOLDER_ACCOUNT)
+      ? PLACEHOLDER_ACCOUNT
+      : null;
+  if (!feePayer) return { ok: false, errors: ['account'] };
+  const expirationProblem = expirationError(input.expiration, input.now);
+  if (expirationProblem) return { ok: false, errors: [expirationProblem] };
+  if (input.operations.length === 0) return { ok: false, errors: ['none'] };
+  if (input.operations.length > DUST_PACK) return { ok: false, errors: ['pack'] };
+  if (input.operations.some((op) => op[0] !== 'liquidity_pool_exchange')) return { ok: false, errors: ['not_pool'] };
+  return { ok: true, operation: proposalCreateOperation(feePayer, input.expiration, input.operations) };
 }
