@@ -128,13 +128,16 @@ describe('proposal approval state', () => {
     expect(reviewState(expiration, null, now)).toBe('none');
   });
 
-  it('offers removal only for an account that already approved, and not during review or after expiry', () => {
+  it('blocks new approvals during review and still allows removal of an approval that is already there', () => {
     expect(approvalChoice('1.2.2', side, 'pending')).toEqual({ approve: true, remove: false, reason: 'ok' });
-    expect(approvalChoice('1.2.2', side, 'in_review')).toEqual({ approve: true, remove: false, reason: 'ok' });
+    expect(approvalChoice('1.2.2', side, 'in_review')).toEqual({ approve: false, remove: false, reason: 'review' });
     expect(approvalChoice('1.2.10', side, 'pending')).toEqual({ approve: false, remove: true, reason: 'already' });
+    expect(approvalChoice('1.2.10', side, 'in_review')).toEqual({ approve: false, remove: true, reason: 'already' });
     expect(approvalChoice('1.2.3', side, 'none')).toEqual({ approve: false, remove: true, reason: 'already' });
-    expect(approvalChoice('1.2.10', side, 'in_review')).toEqual({ approve: false, remove: false, reason: 'review' });
+    expect(approvalChoice('1.2.3', side, 'in_review')).toEqual({ approve: false, remove: true, reason: 'already' });
+    expect(approvalChoice('1.2.4', side, 'in_review')).toEqual({ approve: false, remove: false, reason: 'not_required' });
     expect(approvalChoice('1.2.2', side, 'expired')).toEqual({ approve: false, remove: false, reason: 'expired' });
+    expect(approvalChoice('1.2.10', side, 'expired')).toEqual({ approve: false, remove: false, reason: 'expired' });
     expect(approvalChoice('1.2.4', side, 'pending')).toEqual({ approve: false, remove: false, reason: 'not_required' });
     expect(approvalChoice(null, side, 'pending')).toEqual({ approve: false, remove: false, reason: 'unknown_account' });
   });

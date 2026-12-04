@@ -98,7 +98,7 @@ AMM 页查询公共节点上的流动性池，并生成 `liquidity_pool_exchange
 
 每条提案显示编号、发起人（只有链上对象带 `proposer` 时才有）、`expiration_time`、`review_period_time`，以及现在是否已进入审核期。审核期用节点的区块时间判断；取不到区块时间时才用本机时间。活跃权限和所有者权限分开列出：需要哪些账户、哪些已经批准、哪些还缺。提案里的操作和操作解码页用同一套说明，嵌套提案会展开。查得到的账户显示名字，资产显示符号，数量按精度换成可读单位。
 
-批准和撤回都是 `proposal_update`（协议编号 23），先给出操作 JSON，再通过 `bts_signAndBroadcast` 签名。手续费账户是当前连接的钱包账户，`fee` 写成 `{ "amount": 0, "asset_id": "1.3.0" }`，确认窗口里的实际手续费以钱包计算为准。默认把所选账户写入 `active_approvals_to_add`。高级选项改为所有者权限，写入 `owner_approvals_to_add`。撤回只对这一侧已经批准的账户出现，写入对应的 `active_approvals_to_remove` 或 `owner_approvals_to_remove`。审核期内链上不允许撤回，页面不提供撤回。广播成功后显示 txid，并重新查询；失败时显示错误。
+批准和撤回都是 `proposal_update`（协议编号 23），先给出操作 JSON，再通过 `bts_signAndBroadcast` 签名。手续费账户是当前连接的钱包账户，`fee` 写成 `{ "amount": 0, "asset_id": "1.3.0" }`，确认窗口里的实际手续费以钱包计算为准。默认把所选账户写入 `active_approvals_to_add`。高级选项改为所有者权限，写入 `owner_approvals_to_add`。撤回只对这一侧已经批准的账户出现，写入对应的 `active_approvals_to_remove` 或 `owner_approvals_to_remove`。审核期开始之后，链上拒绝再新增活跃或所有者批准，已经记下的批准仍可撤回。页面在审核期内不提供批准，撤回仍对已经批准的账户出现。广播成功后显示 txid，并重新查询；失败时显示错误。
 
 这一页做不到的事：
 

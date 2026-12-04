@@ -387,7 +387,7 @@ function ProposalCard({
   const other = owner ? proposal.active : proposal.owner;
   const choice = approvalChoice(accountId, side, proposal.review);
   const showRemove = walletConnected && choice.remove;
-  const showApprove = walletConnected && proposal.review !== 'expired' && (choice.approve || (allowResolve && !accountId));
+  const showApprove = walletConnected && proposal.review !== 'expired' && proposal.review !== 'in_review' && (choice.approve || (allowResolve && !accountId));
   const reason = reasonKey(choice, accountId ? otherAuthorityPending(accountId, side, other) : false);
   const proposer = proposal.proposer
     ? accountLabel(proposal.proposer, names)

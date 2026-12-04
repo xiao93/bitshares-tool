@@ -73,8 +73,10 @@ export function approvalChoice(accountId: string | null, side: ApprovalSide, rev
   if (review === 'expired') return { approve: false, remove: false, reason: 'expired' };
   const required = side.required.includes(accountId);
   const approved = side.available.includes(accountId);
-  if (approved && review === 'in_review') return { approve: false, remove: false, reason: 'review' };
+  // bitshares-core proposal_update_evaluator: once head_block_time >= review_period_time,
+  // active_approvals_to_add and owner_approvals_to_add must be empty. Removals stay valid.
   if (approved) return { approve: false, remove: true, reason: 'already' };
+  if (review === 'in_review') return { approve: false, remove: false, reason: required ? 'review' : 'not_required' };
   if (required) return { approve: true, remove: false, reason: 'ok' };
   return { approve: false, remove: false, reason: 'not_required' };
 }
