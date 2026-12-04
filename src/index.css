@@ -48,72 +48,72 @@
 }
 
 :root {
-    --background: #fff;
-    --foreground: #000;
-    --card: #fff;
-    --card-foreground: #000;
-    --popover: #fff;
-    --popover-foreground: #000;
-    --primary: #000;
-    --primary-foreground: #fff;
-    --secondary: #fff;
-    --secondary-foreground: #000;
-    --muted: #f2f2f2;
-    --muted-foreground: #222;
-    --accent: #f2f2f2;
-    --accent-foreground: #000;
-    --destructive: #000;
-    --border: #000;
-    --input: #000;
-    --ring: #000;
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
+    --background: #f8f9fa;
+    --foreground: #212529;
+    --card: #ffffff;
+    --card-foreground: #212529;
+    --popover: #ffffff;
+    --popover-foreground: #212529;
+    --primary: #0784c3;
+    --primary-foreground: #ffffff;
+    --secondary: #ffffff;
+    --secondary-foreground: #212529;
+    --muted: #f8f9fa;
+    --muted-foreground: #6c757d;
+    --accent: #e7f3fa;
+    --accent-foreground: #0784c3;
+    --destructive: #212529;
+    --border: #e9ecef;
+    --input: #e9ecef;
+    --ring: #0784c3;
+    --chart-1: #0784c3;
+    --chart-2: #6c757d;
+    --chart-3: #212529;
+    --chart-4: #e9ecef;
+    --chart-5: #f8f9fa;
     --radius: 0px;
-    --sidebar: oklch(0.985 0 0);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --sidebar: #ffffff;
+    --sidebar-foreground: #212529;
+    --sidebar-primary: #0784c3;
+    --sidebar-primary-foreground: #ffffff;
+    --sidebar-accent: #f8f9fa;
+    --sidebar-accent-foreground: #212529;
+    --sidebar-border: #e9ecef;
+    --sidebar-ring: #0784c3;
 }
 
 .dark {
-    --background: #000;
-    --foreground: #fff;
-    --card: #000;
-    --card-foreground: #fff;
-    --popover: #000;
-    --popover-foreground: #fff;
-    --primary: #fff;
-    --primary-foreground: #000;
-    --secondary: #000;
-    --secondary-foreground: #fff;
-    --muted: #1a1a1a;
-    --muted-foreground: #ddd;
-    --accent: #1a1a1a;
-    --accent-foreground: #fff;
-    --destructive: #fff;
-    --border: #fff;
-    --input: #fff;
-    --ring: #fff;
-    --chart-1: #ddd;
-    --chart-2: #bbb;
-    --chart-3: #888;
-    --chart-4: #555;
-    --chart-5: #333;
-    --sidebar: #000;
-    --sidebar-foreground: #fff;
-    --sidebar-primary: #fff;
-    --sidebar-primary-foreground: #000;
-    --sidebar-accent: #1a1a1a;
-    --sidebar-accent-foreground: #fff;
-    --sidebar-border: #fff;
-    --sidebar-ring: #fff;
+    --background: #111a2e;
+    --foreground: #e3e9f1;
+    --card: #162138;
+    --card-foreground: #e3e9f1;
+    --popover: #162138;
+    --popover-foreground: #e3e9f1;
+    --primary: #6ab5db;
+    --primary-foreground: #111a2e;
+    --secondary: #162138;
+    --secondary-foreground: #e3e9f1;
+    --muted: #162138;
+    --muted-foreground: #93a3b8;
+    --accent: #1c3048;
+    --accent-foreground: #6ab5db;
+    --destructive: #e3e9f1;
+    --border: #273343;
+    --input: #273343;
+    --ring: #6ab5db;
+    --chart-1: #6ab5db;
+    --chart-2: #93a3b8;
+    --chart-3: #e3e9f1;
+    --chart-4: #273343;
+    --chart-5: #162138;
+    --sidebar: #162138;
+    --sidebar-foreground: #e3e9f1;
+    --sidebar-primary: #6ab5db;
+    --sidebar-primary-foreground: #111a2e;
+    --sidebar-accent: #111a2e;
+    --sidebar-accent-foreground: #e3e9f1;
+    --sidebar-border: #273343;
+    --sidebar-ring: #6ab5db;
 }
 
 @layer base {
@@ -135,12 +135,30 @@
   [role="button"]:not(:disabled) {
     cursor: pointer;
     }
+  a {
+    color: #0784c3;
+    }
+  html.dark a {
+    color: #6ab5db;
+    }
+  input,
+  textarea,
+  select {
+    background-color: #ffffff;
+    color: #212529;
+    }
+  html.dark input,
+  html.dark textarea,
+  html.dark select {
+    background-color: #162138;
+    color: #e3e9f1;
+    }
   ::selection {
-    background: #000;
-    color: #fff;
+    background: #cfe8f6;
+    color: #212529;
     }
   html.dark ::selection {
-    background: #fff;
-    color: #000;
+    background: #1e3a56;
+    color: #e3e9f1;
     }
 }
