@@ -6,6 +6,65 @@ export type SubmitMode = 'transfer' | 'proposal';
 
 export const PLACEHOLDER_ACCOUNT = '1.2.x';
 
+const ACCOUNT_ID = /^1\.2\.(?:0|[1-9]\d*)$/;
+const PROPOSAL_ID = /^1\.10\.(?:0|[1-9]\d*)$/;
+
+function uniqueStrings(value: readonly string[] | undefined, invalid: (item: string) => Error): string[] {
+  const out: string[] = [];
+  for (const item of value ?? []) {
+    if (!item.trim()) throw invalid(item);
+    if (!out.includes(item)) out.push(item);
+  }
+  return out;
+}
+
+function overlaps(left: readonly string[], right: readonly string[]): boolean {
+  const seen = new Set(left);
+  return right.some((item) => seen.has(item));
+}
+
+/** protocol operation 23. Fee amount 0 is filled in by the wallet before broadcast. */
+export function proposalUpdateOperation(input: {
+  feePayingAccount: string;
+  proposal: string;
+  activeApprovalsToAdd?: readonly string[];
+  activeApprovalsToRemove?: readonly string[];
+  ownerApprovalsToAdd?: readonly string[];
+  ownerApprovalsToRemove?: readonly string[];
+  keyApprovalsToAdd?: readonly string[];
+  keyApprovalsToRemove?: readonly string[];
+}): Operation {
+  if (!ACCOUNT_ID.test(input.feePayingAccount)) throw new Error(`账户格式不正确：${input.feePayingAccount}`);
+  if (!PROPOSAL_ID.test(input.proposal)) throw new Error(`提案编号不正确：${input.proposal}`);
+  const activeAdd = uniqueStrings(input.activeApprovalsToAdd, (item) => new Error(`账户格式不正确：${item}`));
+  const activeRemove = uniqueStrings(input.activeApprovalsToRemove, (item) => new Error(`账户格式不正确：${item}`));
+  const ownerAdd = uniqueStrings(input.ownerApprovalsToAdd, (item) => new Error(`账户格式不正确：${item}`));
+  const ownerRemove = uniqueStrings(input.ownerApprovalsToRemove, (item) => new Error(`账户格式不正确：${item}`));
+  const keyAdd = uniqueStrings(input.keyApprovalsToAdd, () => new Error('密钥批准无效'));
+  const keyRemove = uniqueStrings(input.keyApprovalsToRemove, () => new Error('密钥批准无效'));
+  for (const id of [...activeAdd, ...activeRemove, ...ownerAdd, ...ownerRemove]) {
+    if (!ACCOUNT_ID.test(id)) throw new Error(`账户格式不正确：${id}`);
+  }
+  if (overlaps(activeAdd, activeRemove) || overlaps(ownerAdd, ownerRemove) || overlaps(keyAdd, keyRemove)) {
+    throw new Error('不能同时添加和撤回同一个批准');
+  }
+  if (activeAdd.length + activeRemove.length + ownerAdd.length + ownerRemove.length + keyAdd.length + keyRemove.length === 0) {
+    throw new Error('批准名单是空的');
+  }
+  return ['proposal_update', {
+    fee: { amount: 0, asset_id: '1.3.0' },
+    fee_paying_account: input.feePayingAccount,
+    proposal: input.proposal,
+    active_approvals_to_add: activeAdd,
+    active_approvals_to_remove: activeRemove,
+    owner_approvals_to_add: ownerAdd,
+    owner_approvals_to_remove: ownerRemove,
+    key_approvals_to_add: keyAdd,
+    key_approvals_to_remove: keyRemove,
+    extensions: [],
+  }];
+}
+
 export function proposalCreateOperation(
   feePayer: string,
   expirationTime: string,

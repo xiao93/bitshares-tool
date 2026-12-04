@@ -4,19 +4,32 @@ import { TradePanel } from './components/TradePanel.tsx';
 import { CreateAssetPanel } from './components/CreateAssetPanel.tsx';
 import { DecodePanel } from './components/DecodePanel.tsx';
 import { DustPanel } from './components/DustPanel.tsx';
+import { ProposalsPanel } from './components/ProposalsPanel.tsx';
 import { CsvPanel } from './components/CsvPanel.tsx';
 import { PreviewPanel } from './components/PreviewPanel.tsx';
 import { ResultPanel } from './components/ResultPanel.tsx';
 import { SubmitPanel } from './components/SubmitPanel.tsx';
 import { WalletCorner } from './components/WalletPanel.tsx';
 import { DIRECT_BATCH, PROPOSAL_BATCH } from './lib/chunk.ts';
-import { useI18n } from './i18n.tsx';
+import { useI18n, type Key } from './i18n.tsx';
 import { useTheme } from './theme.tsx';
 import { useBatchTool } from './useBatchTool.ts';
 
+type View = 'transfer' | 'asset' | 'amm' | 'trade' | 'decode' | 'dust' | 'proposals';
+
+function viewTitle(view: View): Key {
+  if (view === 'asset') return 'navCreate';
+  if (view === 'amm') return 'navAmm';
+  if (view === 'trade') return 'navTrade';
+  if (view === 'decode') return 'navDecode';
+  if (view === 'dust') return 'navDust';
+  if (view === 'proposals') return 'navProposals';
+  return 'title';
+}
+
 export default function App() {
   const tool = useBatchTool();
-  const [view, setView] = useState<'transfer' | 'asset' | 'amm' | 'trade' | 'decode' | 'dust'>('transfer');
+  const [view, setView] = useState<View>('transfer');
   const { t, lang, setLang } = useI18n();
   const { theme, setTheme } = useTheme();
   const apiLabel = !tool.nodeReady && tool.nodeError
@@ -29,7 +42,7 @@ export default function App() {
     <div className="mx-auto min-h-svh max-w-3xl px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-start justify-between gap-4 pb-6">
         <div>
-          <h1 className="text-xl font-medium tracking-tight">{view === 'asset' ? t('navCreate') : view === 'amm' ? t('navAmm') : view === 'trade' ? t('navTrade') : view === 'decode' ? t('navDecode') : view === 'dust' ? t('navDust') : t('title')}</h1>
+          <h1 className="text-xl font-medium tracking-tight">{t(viewTitle(view))}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('subtitle')}</p>
         </div>
         <div className="ml-auto flex flex-col items-end gap-2">
@@ -58,6 +71,7 @@ export default function App() {
         <button type="button" className={view === 'trade' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'trade'} onClick={() => setView('trade')}>{t('navTrade')}</button>
         <button type="button" className={view === 'decode' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'decode'} onClick={() => setView('decode')}>{t('navDecode')}</button>
         <button type="button" className={view === 'dust' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'dust'} onClick={() => setView('dust')}>{t('navDust')}</button>
+        <button type="button" className={view === 'proposals' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'proposals'} onClick={() => setView('proposals')}>{t('navProposals')}</button>
       </div>
       <main>
         {view === 'transfer' ? (
@@ -75,8 +89,10 @@ export default function App() {
           <TradePanel tool={tool} />
         ) : view === 'decode' ? (
           <DecodePanel tool={tool} />
-        ) : (
+        ) : view === 'dust' ? (
           <DustPanel tool={tool} />
+        ) : (
+          <ProposalsPanel tool={tool} />
         )}
       </main>
       {view === 'transfer' ? (

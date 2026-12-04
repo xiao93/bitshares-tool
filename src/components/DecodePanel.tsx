@@ -118,7 +118,7 @@ export function DecodePanel({ tool }: { tool: BatchTool }) {
   );
 }
 
-function DecodedBlock({ operation, lang, depth }: { operation: DecodedOp; lang: 'zh' | 'en'; depth: number }) {
+export function DecodedBlock({ operation, lang, depth }: { operation: DecodedOp; lang: 'zh' | 'en'; depth: number }) {
   const index = lang === 'en' ? 1 : 0;
   return (
     <article className={depth > 0 ? 'border-l pl-3' : 'border p-3'}>
