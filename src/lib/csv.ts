@@ -9,7 +9,7 @@ export type ParsedRow = {
 
 export type ParseResult = { ok: true; rows: ParsedRow[] } | { ok: false; error: string };
 
-const MAX_ROWS = 500;
+const MAX_ROWS = 10000;
 
 const TO_HEADERS = new Set([
   'to',

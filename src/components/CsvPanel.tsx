@@ -10,9 +10,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { downloadSample, SAMPLE_CSV } from '../lib/sample.ts';
+import { useI18n } from '../i18n.tsx';
 import type { BatchTool } from '../useBatchTool.ts';
 
 export function CsvPanel({ tool }: { tool: BatchTool }) {
+  const { t, msg } = useI18n();
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -58,15 +60,15 @@ export function CsvPanel({ tool }: { tool: BatchTool }) {
         if (file) readFile(file);
       }}
     >
-      <h2 id="csv-heading" className="text-sm font-medium">名单</h2>
-      <p className="mt-1 text-sm text-muted-foreground">列：to, amount, asset, memo。资产可留空。可上传，也可直接粘贴。</p>
+      <h2 id="csv-heading" className="text-sm font-medium">{t('list')}</h2>
+      <p className="mt-1 text-sm text-muted-foreground">{t('listHint')}</p>
       <div className={`mt-3 flex flex-wrap items-center gap-2 ${dragging ? 'opacity-60' : ''}`}>
         <Button type="button" variant="outline" className="h-9" disabled={blocked} onClick={() => inputRef.current?.click()}>
-          选择 CSV
+          {t('chooseCsv')}
         </Button>
-        <Button type="button" variant="ghost" className="h-9" onClick={() => downloadSample()}>示例</Button>
-        <Button type="button" variant="ghost" className="h-9" disabled={blocked} onClick={() => take(SAMPLE_CSV, '示例名单.csv')}>
-          载入示例
+        <Button type="button" variant="ghost" className="h-9" onClick={() => downloadSample()}>{t('sample')}</Button>
+        <Button type="button" variant="ghost" className="h-9" disabled={blocked} onClick={() => take(SAMPLE_CSV, 'sample.csv')}>
+          {t('loadSample')}
         </Button>
         {tool.fileName ? <span className="text-sm text-muted-foreground">{tool.fileName}</span> : null}
       </div>
@@ -83,30 +85,30 @@ export function CsvPanel({ tool }: { tool: BatchTool }) {
         }}
       />
       <div className="mt-3">
-        <Label htmlFor="transfer-text">粘贴或输入</Label>
+        <Label htmlFor="transfer-text">{t('pasteLabel')}</Label>
         <textarea
           id="transfer-text"
-          className="mt-1.5 min-h-28 w-full resize-y rounded-lg border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
-          placeholder={'to,amount,asset,memo\nalice,1.5,BTS,备注'}
+          className="mt-1.5 min-h-28 w-full resize-y border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          placeholder={t('pastePlaceholder')}
           value={draft}
           disabled={blocked}
           onChange={(event) => setDraft(event.target.value)}
         />
         <Button type="button" variant="outline" className="mt-2 h-9" disabled={blocked || draft.trim() === ''} onClick={() => take(draft, '粘贴的名单')}>
-          核对这段文字
+          {t('checkText')}
         </Button>
       </div>
-      {tool.parseError ? <p className="mt-2 text-sm text-destructive" role="status">{tool.parseError}</p> : null}
+      {tool.parseError ? <p className="mt-2 text-sm" role="status">{msg(tool.parseError)}</p> : null}
 
       <Dialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null); }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>替换名单</DialogTitle>
-            <DialogDescription>已广播的交易不会撤销。替换只清掉本页结果。</DialogDescription>
+            <DialogTitle>{t('replaceTitle')}</DialogTitle>
+            <DialogDescription>{t('replaceBody')}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setPending(null)}>取消</Button>
-            <Button type="button" onClick={() => { if (pending) tool.loadText(pending.text, pending.name); setPending(null); }}>替换</Button>
+            <Button type="button" variant="outline" onClick={() => setPending(null)}>{t('cancel')}</Button>
+            <Button type="button" onClick={() => { if (pending) tool.loadText(pending.text, pending.name); setPending(null); }}>{t('replace')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

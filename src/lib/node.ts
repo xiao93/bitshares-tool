@@ -30,6 +30,12 @@ export class NodeClient implements ChainReader {
     }
   }
 
+  async ping(): Promise<number> {
+    const started = performance.now();
+    await this.call('get_chain_id', []);
+    return Math.max(1, Math.round(performance.now() - started));
+  }
+
   async call(method: string, params: unknown[]): Promise<unknown> {
     await this.connect();
     try {

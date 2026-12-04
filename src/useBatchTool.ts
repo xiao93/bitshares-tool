@@ -92,6 +92,7 @@ export function useBatchTool() {
   const [proposalSource, setProposalSource] = useState<{ id: string; name: string } | null>(null);
   const [proposalSourceError, setProposalSourceError] = useState<string | null>(null);
   const [proposalSourceChecking, setProposalSourceChecking] = useState(false);
+  const [apiPing, setApiPing] = useState<number | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [running, setRunning] = useState(false);
@@ -236,6 +237,31 @@ export function useBatchTool() {
       if (nodeRef.current === client) nodeRef.current = null;
     };
   }, [activeChainId, resolveNow]);
+
+  useEffect(() => {
+    const ready = nodeSession.chainId === activeChainId && nodeSession.ready && networkOf(activeChainId) !== null;
+    if (!ready) {
+      setApiPing(null);
+      return;
+    }
+    let cancelled = false;
+    const measure = async () => {
+      const client = nodeRef.current;
+      if (!client) return;
+      try {
+        const ms = await client.ping();
+        if (!cancelled) setApiPing(ms);
+      } catch {
+        if (!cancelled) setApiPing(null);
+      }
+    };
+    void measure();
+    const timer = window.setInterval(() => void measure(), 10000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [nodeSession, activeChainId]);
 
   useEffect(() => {
     const text = proposalSourceText.trim();
@@ -610,6 +636,7 @@ export function useBatchTool() {
     nodeUrl,
     nodeError,
     nodeReady,
+    apiPing,
     connect,
     disconnect,
     fileName,
