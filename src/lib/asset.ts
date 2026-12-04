@@ -18,6 +18,8 @@ export type AssetBit = {
   mask: number;
   group: 'uia' | 'bitasset';
   kind: 'enable' | 'disable';
+  /** These bits are rejected by the chain if they appear in flags. */
+  permissionOnly?: boolean;
 };
 
 export const ASSET_BITS: readonly AssetBit[] = [
@@ -29,18 +31,22 @@ export const ASSET_BITS: readonly AssetBit[] = [
   { key: 'lock_max_supply', mask: 0x200, group: 'uia', kind: 'disable' },
   { key: 'disable_new_supply', mask: 0x400, group: 'uia', kind: 'disable' },
   { key: 'disable_force_settle', mask: 0x10, group: 'bitasset', kind: 'enable' },
-  { key: 'global_settle', mask: 0x20, group: 'bitasset', kind: 'enable' },
+  { key: 'global_settle', mask: 0x20, group: 'bitasset', kind: 'enable', permissionOnly: true },
   { key: 'witness_fed_asset', mask: 0x80, group: 'bitasset', kind: 'enable' },
   { key: 'committee_fed_asset', mask: 0x100, group: 'bitasset', kind: 'enable' },
-  { key: 'disable_mcr_update', mask: 0x800, group: 'bitasset', kind: 'disable' },
-  { key: 'disable_icr_update', mask: 0x1000, group: 'bitasset', kind: 'disable' },
-  { key: 'disable_mssr_update', mask: 0x2000, group: 'bitasset', kind: 'disable' },
-  { key: 'disable_bsrm_update', mask: 0x4000, group: 'bitasset', kind: 'disable' },
+  { key: 'disable_mcr_update', mask: 0x800, group: 'bitasset', kind: 'disable', permissionOnly: true },
+  { key: 'disable_icr_update', mask: 0x1000, group: 'bitasset', kind: 'disable', permissionOnly: true },
+  { key: 'disable_mssr_update', mask: 0x2000, group: 'bitasset', kind: 'disable', permissionOnly: true },
+  { key: 'disable_bsrm_update', mask: 0x4000, group: 'bitasset', kind: 'disable', permissionOnly: true },
   { key: 'disable_collateral_bidding', mask: 0x8000, group: 'bitasset', kind: 'disable' },
 ];
 
 const ENABLE_MASK = ASSET_BITS.filter((bit) => bit.kind === 'enable').reduce((mask, bit) => mask | bit.mask, 0);
 const KNOWN_MASK = ASSET_BITS.reduce((mask, bit) => mask | bit.mask, 0);
+export const PERMISSION_ONLY_MASK = ASSET_BITS.filter((bit) => bit.permissionOnly).reduce((mask, bit) => mask | bit.mask, 0);
+export const DEFAULT_UIA_PERMISSIONS = ['charge_market_fee', 'white_list', 'override_authority', 'transfer_restricted', 'disable_confidential'] as const;
+export const WHITE_LIST_FLAG = 0x02;
+const FEE_PERCENT_MAX = 10000;
 
 export type SymbolError = 'empty' | 'length' | 'charset' | 'start' | 'end' | 'dot' | 'bit';
 
@@ -69,8 +75,9 @@ export function permissionMask(keys: readonly string[]): number {
   return keys.reduce((mask, key) => mask | (ASSET_BITS.find((bit) => bit.key === key)?.mask ?? 0), 0);
 }
 
-export function validatePermissionFlags(permissions: number, flags: number): 'unknown_bit' | 'flag_without_permission' | 'feed_conflict' | null {
+export function validatePermissionFlags(permissions: number, flags: number): 'unknown_bit' | 'flag_without_permission' | 'permission_only_flag' | 'feed_conflict' | null {
   if ((permissions & ~KNOWN_MASK) !== 0 || (flags & ~KNOWN_MASK) !== 0) return 'unknown_bit';
+  if ((flags & PERMISSION_ONLY_MASK) !== 0) return 'permission_only_flag';
   if ((flags & ~permissions & ENABLE_MASK) !== 0) return 'flag_without_permission';
   const witness = 0x80;
   const committee = 0x100;
@@ -109,18 +116,25 @@ export type AssetCreateDraft = {
   flags: number;
   whitelistAuthorities: string[];
   blacklistAuthorities: string[];
+  whitelistMarketFeeSharing: string[];
   whitelistMarkets: string[];
   blacklistMarkets: string[];
   bitasset: BitassetDraft | null;
   isPredictionMarket: boolean;
+  /** Preview may omit a real 1.2.x issuer. The operation then uses the placeholder 1.2.x. */
+  allowMissingIssuer?: boolean;
 };
 
-function uint16(value: number, label: string, errors: string[]): number | null {
-  if (!Number.isInteger(value) || value < 0 || value > 65535) {
-    errors.push(`${label}`);
+function boundedInt(value: number, max: number, label: string, errors: string[]): number | null {
+  if (!Number.isInteger(value) || value < 0 || value > max) {
+    errors.push(label);
     return null;
   }
   return value;
+}
+
+function uint16(value: number, label: string, errors: string[]): number | null {
+  return boundedInt(value, 65535, label, errors);
 }
 
 function optionalUint(value: number | null, max: number, label: string, errors: string[]): number | null {
@@ -141,14 +155,18 @@ export function buildAssetCreate(draft: AssetCreateDraft): { ok: true; operation
   const symbolError = validateSymbol(draft.symbol);
   if (symbolError) errors.push(`symbol:${symbolError}`);
   if (validatePrecision(draft.precision)) errors.push('precision');
-  if (!/^1\.2\.(?:0|[1-9]\d*)$/.test(draft.issuer)) errors.push('issuer');
+  const issuerReady = /^1\.2\.(?:0|[1-9]\d*)$/.test(draft.issuer);
+  if (!issuerReady && !draft.allowMissingIssuer) errors.push('issuer');
   const permissionError = validatePermissionFlags(draft.permissions, draft.flags);
   if (permissionError) errors.push(permissionError);
   if (draft.isPredictionMarket && !draft.bitasset) errors.push('prediction_requires_bitasset');
 
-  const marketFee = uint16(draft.marketFeePercent, 'market_fee_percent', errors);
-  const takerFee = optionalUint(draft.takerFeePercent, 65535, 'taker_fee_percent', errors);
-  const reward = optionalUint(draft.rewardPercent, 65535, 'reward_percent', errors);
+  const marketFee = boundedInt(draft.marketFeePercent, FEE_PERCENT_MAX, 'market_fee_percent', errors);
+  const takerFee = optionalUint(draft.takerFeePercent, FEE_PERCENT_MAX, 'taker_fee_percent', errors);
+  const reward = optionalUint(draft.rewardPercent, FEE_PERCENT_MAX, 'reward_percent', errors);
+  if ((draft.whitelistAuthorities.length > 0 || draft.blacklistAuthorities.length > 0) && (draft.flags & WHITE_LIST_FLAG) === 0) {
+    errors.push('whitelist_flag_required');
+  }
 
   let maxSupply = '';
   let maxMarketFee = '';
@@ -219,12 +237,13 @@ export function buildAssetCreate(draft: AssetCreateDraft): { ok: true; operation
     return { ok: false, errors: [...new Set(errors)] };
   }
 
-  const extensions: Record<string, number> = {};
+  const extensions: Record<string, number | string[]> = {};
   if (reward !== null) extensions.reward_percent = reward;
   if (takerFee !== null) extensions.taker_fee_percent = takerFee;
+  if (draft.whitelistMarketFeeSharing.length > 0) extensions.whitelist_market_fee_sharing = draft.whitelistMarketFeeSharing;
 
   const operation: Operation = ['asset_create', {
-    issuer: draft.issuer,
+    issuer: issuerReady ? draft.issuer : '1.2.x',
     symbol: normalizeSymbol(draft.symbol),
     precision: draft.precision,
     common_options: {
@@ -293,6 +312,50 @@ export function estimateCreateFee(schedule: AssetFeeSchedule, symbol: string, de
 
 export function formatCoreFee(raw: bigint): string {
   return formatInteger(raw.toString(), CORE_PRECISION);
+}
+
+export const ASSET_ERROR_TEXT: Record<string, [string, string]> = {
+  'symbol:empty': ['请填写资产符号。', 'Enter an asset symbol.'],
+  'symbol:length': ['符号长度必须是 3 到 16 位。', 'The symbol must be 3 to 16 characters.'],
+  'symbol:charset': ['符号只能包含大写字母、数字和最多一个点。', 'The symbol can contain only letters, digits, and at most one dot.'],
+  'symbol:start': ['符号必须以字母开头。', 'The symbol must start with a letter.'],
+  'symbol:end': ['符号必须以字母或数字结尾。', 'The symbol must end with a letter or digit.'],
+  'symbol:dot': ['符号里最多只能有一个点。', 'The symbol can contain at most one dot.'],
+  'symbol:bit': ['符号不能以 BIT 开头。', 'The symbol must not start with BIT.'],
+  precision: ['精度必须是 0 到 12 的整数。', 'Precision must be an integer from 0 to 12.'],
+  issuer: ['发行者必须是已连接账户的 1.2.x 编号。', 'The issuer must be the connected account id, 1.2.x.'],
+  unknown_bit: ['权限或开关里有未知的位。', 'Permissions or flags contain an unknown bit.'],
+  flag_without_permission: ['当前开关打开时，对应的权限也必须打开。', 'A flag can be on only when its permission is also on.'],
+  permission_only_flag: ['全局清算和几项锁定位只能写在权限里，不能作为当前开关。', 'Global settlement and several lock bits can only be permissions, not flags.'],
+  feed_conflict: ['见证人喂价和委员会喂价不能同时打开。', 'Witness feed and committee feed cannot both be enabled.'],
+  prediction_requires_bitasset: ['预测市场必须同时启用智能资产。', 'A prediction market also requires smartcoin options.'],
+  market_fee_percent: ['挂单费必须是 0 到 10000 的整数，10000 表示 100%。', 'Maker fee must be an integer from 0 to 10000, where 10000 means 100%.'],
+  taker_fee_percent: ['吃单费必须是 0 到 10000 的整数，10000 表示 100%。', 'Taker fee must be an integer from 0 to 10000, where 10000 means 100%.'],
+  reward_percent: ['奖励比例必须是 0 到 10000 的整数，10000 表示 100%。', 'Reward percent must be an integer from 0 to 10000, where 10000 means 100%.'],
+  max_supply: ['最大供应量必须大于 0，并且不能超过 1e15 个最小单位。', 'Max supply must be greater than 0 and cannot exceed 1e15 smallest units.'],
+  max_market_fee: ['市场费上限必须大于 0，并且不能超过 1e15 个最小单位。', 'Max market fee must be greater than 0 and cannot exceed 1e15 smallest units.'],
+  core_exchange_rate: ['核心兑换率的两边数量都必须大于 0。', 'Both amounts in the core exchange rate must be greater than 0.'],
+  market_overlap: ['允许的交易对和禁止的交易对不能重叠。', 'Whitelist markets and blacklist markets must not overlap.'],
+  whitelist_flag_required: ['填写了白名单或黑名单机构时，必须打开白名单的当前开关。', 'Whitelist or blacklist authorities require the whitelist flag to be on.'],
+  node_required: ['名单和抵押资产需要先连上公共节点才能解析。', 'Connect the public node before account or asset names can be resolved.'],
+  short_backing_asset: ['抵押资产必须是 1.3.x。', 'The backing asset must be an asset id, 1.3.x.'],
+  feed_lifetime_sec: ['喂价有效期必须是不小于 0 的整数秒。', 'Feed lifetime must be a whole number of seconds, zero or more.'],
+  minimum_feeds: ['最少喂价数必须是 0 到 255 的整数。', 'Minimum feeds must be an integer from 0 to 255.'],
+  force_settlement_delay_sec: ['强平延迟必须是不小于 0 的整数秒。', 'Force-settlement delay must be a whole number of seconds, zero or more.'],
+  force_settlement_offset_percent: ['强平偏移必须是 0 到 65535 的整数。', 'Force-settlement offset must be an integer from 0 to 65535.'],
+  maximum_force_settlement_volume: ['每周期强平量必须是 0 到 65535 的整数。', 'Maximum force-settlement volume must be an integer from 0 to 65535.'],
+  initial_collateral_ratio: ['初始抵押率必须是 0 到 65535 的整数。', 'Initial collateral ratio must be an integer from 0 to 65535.'],
+  maintenance_collateral_ratio: ['维持抵押率必须是 0 到 65535 的整数。', 'Maintenance collateral ratio must be an integer from 0 to 65535.'],
+  maximum_short_squeeze_ratio: ['强平抵押率必须是 0 到 65535 的整数。', 'Maximum short squeeze ratio must be an integer from 0 to 65535.'],
+  margin_call_fee_ratio: ['追保费必须是 0 到 65535 的整数。', 'Margin call fee must be an integer from 0 to 65535.'],
+  force_settle_fee_percent: ['强平费必须是 0 到 65535 的整数。', 'Force-settle fee must be an integer from 0 to 65535.'],
+  black_swan_response_method: ['黑天鹅处理必须是 0、1、2 或 3。', 'Black swan response must be 0, 1, 2, or 3.'],
+};
+
+export function assetErrorText(lang: 'zh' | 'en', code: string): string {
+  const known = ASSET_ERROR_TEXT[code];
+  if (!known) return code;
+  return lang === 'en' ? known[1] : known[0];
 }
 
 export function splitList(text: string): string[] {

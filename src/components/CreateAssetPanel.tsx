@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   ASSET_BITS,
+  DEFAULT_UIA_PERMISSIONS,
   PROTOCOL_DEFAULT_FEE_BTS,
+  assetErrorText,
   buildAssetCreate,
   estimateCreateFee,
   formatCoreFee,
@@ -70,10 +72,11 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
   const [reward, setReward] = useState('');
   const [coreAmount, setCoreAmount] = useState('1');
   const [assetAmount, setAssetAmount] = useState('1');
-  const [permissions, setPermissions] = useState<string[]>([]);
+  const [permissions, setPermissions] = useState<string[]>([...DEFAULT_UIA_PERMISSIONS]);
   const [flags, setFlags] = useState<string[]>([]);
   const [whitelistAccounts, setWhitelistAccounts] = useState('');
   const [blacklistAccounts, setBlacklistAccounts] = useState('');
+  const [feeSharing, setFeeSharing] = useState('');
   const [whitelistMarkets, setWhitelistMarkets] = useState('');
   const [blacklistMarkets, setBlacklistMarkets] = useState('');
   const [smartcoin, setSmartcoin] = useState(false);
@@ -139,25 +142,35 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
     setTxid(null);
     setSignError(null);
     const localErrors: string[] = [];
-    if (!tool.accountId) localErrors.push(bi('请先连接钱包。发行者必须是当前账户。', 'Connect the wallet first. The issuer is the connected account.'));
-    if (symbolError) localErrors.push(bi('符号不符合规则。', 'The symbol does not match the rules.'));
-    if (precisionError) localErrors.push(bi('精度必须是 0 到 12 的整数。', 'Precision must be an integer from 0 to 12.'));
-    if (localErrors.length > 0 || !tool.accountId) {
+    if (symbolError) localErrors.push(`symbol:${symbolError}`);
+    if (precisionError) localErrors.push('precision');
+    const whiteNames = splitList(whitelistAccounts);
+    const blackNames = splitList(blacklistAccounts);
+    const shareNames = splitList(feeSharing);
+    const whiteMarketNames = splitList(whitelistMarkets);
+    const blackMarketNames = splitList(blacklistMarkets);
+    const needsNode = whiteNames.length + blackNames.length + shareNames.length + whiteMarketNames.length + blackMarketNames.length > 0 || smartcoin || prediction;
+    if (needsNode && !tool.nodeReady) {
+      localErrors.push('node_required');
+    }
+    if (localErrors.length > 0) {
       setErrors(localErrors);
       setPreview('');
       return null;
     }
     try {
       const reader = { url: tool.nodeUrl, call: tool.queryNode };
-      const [whiteAccounts, blackAccounts, whiteMarkets, blackMarkets, backingId] = await Promise.all([
-        resolveAccountIds(reader, splitList(whitelistAccounts)),
-        resolveAccountIds(reader, splitList(blacklistAccounts)),
-        resolveAssetIds(reader, splitList(whitelistMarkets)),
-        resolveAssetIds(reader, splitList(blacklistMarkets)),
+      const [whiteAccounts, blackAccounts, shareAccounts, whiteMarkets, blackMarkets, backingId] = await Promise.all([
+        resolveAccountIds(reader, whiteNames),
+        resolveAccountIds(reader, blackNames),
+        resolveAccountIds(reader, shareNames),
+        resolveAssetIds(reader, whiteMarketNames),
+        resolveAssetIds(reader, blackMarketNames),
         smartcoin || prediction ? resolveAssetIds(reader, [backing.trim() || 'BTS']).then((ids) => ids[0] ?? '') : Promise.resolve(''),
       ]);
       const built = buildAssetCreate({
         issuer: tool.accountId,
+        allowMissingIssuer: !tool.accountId,
         symbol,
         precision: precisionNumber,
         description,
@@ -172,6 +185,7 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
         flags: permissionMask(flags),
         whitelistAuthorities: whiteAccounts,
         blacklistAuthorities: blackAccounts,
+        whitelistMarketFeeSharing: shareAccounts,
         whitelistMarkets: whiteMarkets,
         blacklistMarkets: blackMarkets,
         bitasset: smartcoin || prediction ? {
@@ -206,6 +220,7 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
   }
 
   async function sign() {
+    if (!tool.accountId) return;
     const operation = await prepare();
     if (!operation) return;
     setSigning(true);
@@ -235,10 +250,14 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
             <input type="checkbox" checked={permissions.includes(bit.key)} onChange={(event) => setPermissions(toggle(permissions, bit.key, event.target.checked))} />
             {bi('权限', 'Permission')}
           </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={flags.includes(bit.key)} onChange={(event) => setFlags(toggle(flags, bit.key, event.target.checked))} />
-            {bi('当前开启', 'Flag on')}
-          </label>
+          {bit.permissionOnly ? (
+            <p className="text-xs text-muted-foreground">{bi('只能写在权限里，不能作为当前开关。', 'Permission only. The chain rejects this bit in flags.')}</p>
+          ) : (
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={flags.includes(bit.key)} onChange={(event) => setFlags(toggle(flags, bit.key, event.target.checked))} />
+              {bi('当前开启', 'Flag on')}
+            </label>
+          )}
         </div>
       </div>
     );
@@ -300,8 +319,8 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
         <h3 className="text-sm font-medium">{bi('权限和当前开关', 'Permissions and flags')}</h3>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">
           {bi(
-            '权限是发行者以后还被允许修改的能力。当前开关是现在已经打开的状态。普通开关只有在对应权限允许时才能打开。锁定类权限相反：勾选权限表示以后不能再改那一项。',
-            'A permission is something the issuer is still allowed to change later. A flag is what is currently on. An ordinary flag can be on only when its permission allows it. Lock bits work the other way: setting the permission means that item can no longer be updated.',
+            '权限是发行者以后还被允许修改的能力。当前开关是现在已经打开的状态。普通开关只有在对应权限允许时才能打开。默认勾上收取市场费、白名单、回收、限制转账和禁止隐私交易这五项，这样发行之后仍然可以改。锁定最大供应量和禁止新增供应默认不勾，勾上以后就不能再改。',
+            'A permission is something the issuer may still change later. A flag is what is on now. An ordinary flag can be on only when its permission allows it. The usual default turns on charge market fee, whitelist, override, transfer restricted, and disable confidential, so those can still be changed after creation. Lock max supply and disable new supply stay off, because turning those permissions on prevents later updates.',
           )}
         </p>
         <div className="mt-3 grid gap-2">{uiaBits.map(bitCard)}</div>
@@ -309,11 +328,14 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
 
       <div className="mt-4 border-t pt-4">
         <h3 className="text-sm font-medium">{bi('账户和市场名单', 'Account and market lists')}</h3>
-        <Field label={bi('白名单机构 whitelist_authorities', 'Whitelist authorities')} help={bi('这些账户的白名单会被参考。一行一个账户名或 1.2.x。', 'Whitelists of these accounts are consulted. One account name or 1.2.x per line.')}>
+        <Field label={bi('白名单机构 whitelist_authorities', 'Whitelist authorities')} help={bi('这些账户的白名单会被参考。一行一个账户名或 1.2.x。填写后必须打开白名单的当前开关。', 'Whitelists of these accounts are consulted. One account name or 1.2.x per line. If you fill this in, the whitelist flag must be on.')}>
           <textarea className="mt-1.5 min-h-16 w-full border bg-card px-3 py-2 text-sm" value={whitelistAccounts} onChange={(event) => setWhitelistAccounts(event.target.value)} />
         </Field>
-        <Field label={bi('黑名单机构 blacklist_authorities', 'Blacklist authorities')} help={bi('这些账户的黑名单会被参考。一行一个账户名或 1.2.x。', 'Blacklists of these accounts are consulted. One account name or 1.2.x per line.')}>
+        <Field label={bi('黑名单机构 blacklist_authorities', 'Blacklist authorities')} help={bi('这些账户的黑名单会被参考。一行一个账户名或 1.2.x。填写后同样必须打开白名单的当前开关。', 'Blacklists of these accounts are consulted. One account name or 1.2.x per line. This also requires the whitelist flag to be on.')}>
           <textarea className="mt-1.5 min-h-16 w-full border bg-card px-3 py-2 text-sm" value={blacklistAccounts} onChange={(event) => setBlacklistAccounts(event.target.value)} />
+        </Field>
+        <Field label={bi('白名单市场费分成 whitelist_market_fee_sharing', 'Whitelist market-fee sharing')} help={bi('可选。这些账户可以分得白名单市场手续费。一行一个账户名或 1.2.x。留空表示不写入。', 'Optional. These accounts can share whitelist market fees. One account name or 1.2.x per line. Leave empty to omit it.')}>
+          <textarea className="mt-1.5 min-h-16 w-full border bg-card px-3 py-2 text-sm" value={feeSharing} onChange={(event) => setFeeSharing(event.target.value)} />
         </Field>
         <Field label={bi('允许的交易对 whitelist_markets', 'Whitelist markets')} help={bi('本资产可以和这些资产交易。符号或 1.3.x。不能和下面的黑名单重叠。', 'Assets this asset may trade against. Symbol or 1.3.x. Must not overlap the blacklist.')}>
           <textarea className="mt-1.5 min-h-16 w-full border bg-card px-3 py-2 text-sm" value={whitelistMarkets} onChange={(event) => setWhitelistMarkets(event.target.value)} />
@@ -381,12 +403,12 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
 
       <div className="mt-4 border-t pt-4">
         <h3 className="text-sm font-medium">{bi('预览', 'Preview')}</h3>
-        <p className="mt-1 text-xs text-muted-foreground">{bi('签名前先生成操作。核心兑换率里的 1.3.1 会被链替换。手续费由钱包补上。', 'Build the operation before signing. The chain replaces 1.3.1 in the core exchange rate. The wallet fills in the fee.')}</p>
+        <p className="mt-1 text-xs text-muted-foreground">{bi('可以先生成预览。未连接时，发行者会写成占位的 1.2.x，连接钱包后再签名会换成当前账户。核心兑换率里的 1.3.1 会被链替换。手续费由钱包补上。', 'You can preview before connecting. Until a wallet is connected the issuer is the placeholder 1.2.x, and signing replaces it with the connected account. The chain replaces 1.3.1 in the core exchange rate. The wallet fills in the fee.')}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button type="button" variant="outline" className="h-9" onClick={() => void prepare()}>{bi('生成预览', 'Build preview')}</Button>
-          <Button type="button" className="h-9" disabled={signing || !preview} onClick={() => void sign()}>{signing ? t('connecting') : bi('签名并广播', 'Sign and broadcast')}</Button>
+          <Button type="button" className="h-9" disabled={signing || !preview || !tool.accountId} onClick={() => void sign()}>{signing ? t('connecting') : bi('签名并广播', 'Sign and broadcast')}</Button>
         </div>
-        {errors.length > 0 ? <ul className="mt-2 list-disc pl-5 text-sm">{errors.map((error) => <li key={error}>{msg(error)}</li>)}</ul> : null}
+        {errors.length > 0 ? <ul className="mt-2 list-disc pl-5 text-sm">{errors.map((error) => <li key={error}>{assetErrorText(lang, error) === error ? msg(error) : assetErrorText(lang, error)}</li>)}</ul> : null}
         {preview ? <pre className="mt-3 overflow-x-auto border bg-card p-3 text-xs leading-5">{preview}</pre> : null}
         {txid ? <p className="mt-2 break-all font-mono text-xs">txid {txid}</p> : null}
         {signError ? <p className="mt-2 text-sm">{msg(signError)}</p> : null}

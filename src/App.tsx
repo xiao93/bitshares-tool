@@ -25,7 +25,7 @@ export default function App() {
     <div className="mx-auto min-h-svh max-w-3xl px-4 py-6 sm:px-6">
       <header className="flex flex-wrap items-start justify-between gap-4 pb-6">
         <div>
-          <h1 className="text-xl font-medium tracking-tight">{view === 'asset' ? t('navCreate') : t('navTransfer')}</h1>
+          <h1 className="text-xl font-medium tracking-tight">{view === 'asset' ? t('navCreate') : t('title')}</h1>
           <p className="mt-1 text-sm text-muted-foreground">{t('subtitle')}</p>
         </div>
         <div className="ml-auto flex flex-col items-end gap-2">
