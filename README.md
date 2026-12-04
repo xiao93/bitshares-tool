@@ -2,7 +2,7 @@
 
 一个独立的静态网页。用 [CubWallet](https://cubwallet.github.io/) 浏览器扩展登录 BitShares 账户并签名，不修改钱包本身。
 
-同一页可以在批量转账和创建资产之间切换。
+同一页可以在批量转账、创建资产和 AMM 之间切换。
 
 可以上传 CSV，在页面上核对每一笔，然后：
 
@@ -72,6 +72,10 @@ alice,1.5,BTS,三月工资
 ## 创建资产
 
 创建资产页会生成一笔 `asset_create`，交给 CubWallet 签名。可填符号、精度、描述、最大供应量、市场手续费、核心兑换率、权限和当前开关、白名单/黑名单，以及可选的智能资产参数。符号和精度会在签名前检查。
+
+## AMM
+
+AMM 页查询公共节点上的流动性池，并生成 `liquidity_pool_exchange`、`liquidity_pool_deposit`、`liquidity_pool_withdraw`、`liquidity_pool_create`、`liquidity_pool_update` 或 `liquidity_pool_delete`。可以按池子编号、单个资产或交易对查找。兑换按恒定乘积估算到手数量，计入池子吃单费和两边资产的市场费，再用滑点算出最少收到。吃单费和撤出费的单位都是百分之一的百分之一，100 表示 1%，最大 10000。撤出费只能改成 0。删除只用于两边余额都是 0 的池子。预览不需要钱包；签名使用当前连接的账户。
 
 ## 限制
 

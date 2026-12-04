@@ -6,6 +6,7 @@ const STRINGS = {
   title: ['批量转账台', 'Batch transfer'],
   navTransfer: ['批量转账', 'Batch transfer'],
   navCreate: ['创建资产', 'Create asset'],
+  navAmm: ['AMM', 'AMM'],
   subtitle: ['用 CubWallet 签名。本页不接触私钥。', 'Signed with CubWallet. This page never sees your keys.'],
   langZh: ['中文', '中文'],
   langEn: ['EN', 'EN'],
