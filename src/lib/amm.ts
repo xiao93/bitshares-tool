@@ -100,6 +100,16 @@ export function validateFeePercent(value: number): boolean {
   return Number.isInteger(value) && value >= 0 && value <= FEE_PERCENT_MAX;
 }
 
+function assetInstance(id: string): bigint {
+  return BigInt(id.slice(id.lastIndexOf('.') + 1));
+}
+
+export function orderPoolAssets(assetA: string, assetB: string): { assetA: string; assetB: string; swapped: boolean } {
+  if (assetInstance(assetA) < assetInstance(assetB)) return { assetA, assetB, swapped: false };
+  if (assetInstance(assetA) === assetInstance(assetB)) return { assetA, assetB, swapped: false };
+  return { assetA: assetB, assetB: assetA, swapped: true };
+}
+
 function accountOf(account: string, allowPlaceholder: boolean): string | null {
   if (/^1\.2\.(?:0|[1-9]\d*)$/.test(account)) return account;
   if (allowPlaceholder && (account === '' || account === PLACEHOLDER_ACCOUNT)) return PLACEHOLDER_ACCOUNT;
@@ -131,6 +141,7 @@ export function buildPoolExchange(input: {
   if (input.sellAsset === input.receiveAsset) errors.push('same_asset');
   if (!/^[1-9]\d*$|^0$/.test(input.sellAmount) || BigInt(input.sellAmount || '0') <= 0n) errors.push('amount');
   if (!/^\d+$/.test(input.minReceive)) errors.push('min_receive');
+  else if (BigInt(input.minReceive) <= 0n) errors.push('min_receive_positive');
   if (errors.length > 0 || !account) return { ok: false, errors };
   return {
     ok: true,
@@ -203,7 +214,7 @@ export function buildPoolCreate(input: {
   shareAsset: string;
   takerFeePercent: number;
   withdrawalFeePercent: number;
-}): { ok: true; operation: Operation } | { ok: false; errors: string[] } {
+}): { ok: true; operation: Operation; swapped: boolean } | { ok: false; errors: string[] } {
   const errors: string[] = [];
   const account = accountOf(input.account, input.allowPlaceholder);
   if (!account) errors.push('account');
@@ -212,12 +223,14 @@ export function buildPoolCreate(input: {
   if (!validateFeePercent(input.takerFeePercent)) errors.push('taker_fee_percent');
   if (!validateFeePercent(input.withdrawalFeePercent)) errors.push('withdrawal_fee_percent');
   if (errors.length > 0 || !account) return { ok: false, errors };
+  const ordered = orderPoolAssets(input.assetA, input.assetB);
   return {
     ok: true,
+    swapped: ordered.swapped,
     operation: ['liquidity_pool_create', {
       account,
-      asset_a: input.assetA,
-      asset_b: input.assetB,
+      asset_a: ordered.assetA,
+      asset_b: ordered.assetB,
       share_asset: input.shareAsset,
       taker_fee_percent: input.takerFeePercent,
       withdrawal_fee_percent: input.withdrawalFeePercent,
@@ -232,6 +245,7 @@ export function buildPoolUpdate(input: {
   pool: string;
   takerFeePercent: number | null;
   withdrawalFeePercent: number | null;
+  currentWithdrawalFeePercent: number;
 }): { ok: true; operation: Operation } | { ok: false; errors: string[] } {
   const errors: string[] = [];
   const account = accountOf(input.account, input.allowPlaceholder);
@@ -240,6 +254,9 @@ export function buildPoolUpdate(input: {
   if (input.takerFeePercent === null && input.withdrawalFeePercent === null) errors.push('empty_update');
   if (input.takerFeePercent !== null && !validateFeePercent(input.takerFeePercent)) errors.push('taker_fee_percent');
   if (input.withdrawalFeePercent !== null && input.withdrawalFeePercent !== 0) errors.push('withdrawal_only_zero');
+  if (input.takerFeePercent !== null && input.currentWithdrawalFeePercent !== 0 && input.withdrawalFeePercent !== 0) {
+    errors.push('taker_requires_zero_withdrawal');
+  }
   if (errors.length > 0 || !account) return { ok: false, errors };
   const body: Record<string, unknown> = { account, pool: input.pool, extensions: [] };
   if (input.takerFeePercent !== null) body.taker_fee_percent = input.takerFeePercent;
@@ -276,9 +293,11 @@ export const AMM_ERROR_TEXT: Record<string, [string, string]> = {
   same_asset: ['两个资产不能相同，份额资产也不能和池子资产相同。', 'The two assets must differ, and the share asset must be a third asset.'],
   amount: ['数量必须大于 0。', 'The amount must be greater than 0.'],
   min_receive: ['最少收到的数量无效。', 'The minimum received amount is invalid.'],
+  min_receive_positive: ['链上要求最少收到的数量大于 0。请降低滑点，或增加卖出数量。', 'The chain requires the minimum received to be greater than 0. Lower the slippage or increase the sell amount.'],
   taker_fee_percent: ['吃单费必须是 0 到 10000 的整数，10000 表示 100%。', 'Taker fee must be an integer from 0 to 10000, where 10000 means 100%.'],
   withdrawal_fee_percent: ['撤出费必须是 0 到 10000 的整数，10000 表示 100%。', 'Withdrawal fee must be an integer from 0 to 10000, where 10000 means 100%.'],
   withdrawal_only_zero: ['链上更新时，撤出费只能改成 0。', 'On chain, the withdrawal fee can only be updated to 0.'],
+  taker_requires_zero_withdrawal: ['只有当前撤出费已经是 0，或者这次更新同时把撤出费设为 0 时，才能修改吃单费。', 'The taker fee can be changed only when the current withdrawal fee is 0, or when this update also sets the withdrawal fee to 0.'],
   empty_update: ['请至少填写一个要修改的费率。', 'Enter at least one fee to update.'],
   pool_not_empty: ['只有两边余额都是 0 的池子才能删除，而且账户必须是份额资产的发行者。', 'Only an empty pool can be deleted, and the account must be the share asset issuer.'],
   pool_empty: ['池子还没有流动性，不能按这个价格兑换。', 'The pool has no liquidity, so this exchange cannot be priced.'],

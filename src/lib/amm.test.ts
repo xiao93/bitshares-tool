@@ -102,6 +102,7 @@ describe('amm operations', () => {
       pool: '1.19.2',
       takerFeePercent: 30,
       withdrawalFeePercent: 5,
+      currentWithdrawalFeePercent: 0,
     });
     expect(update.ok).toBe(false);
     const zeroed = buildPoolUpdate({
@@ -110,7 +111,66 @@ describe('amm operations', () => {
       pool: '1.19.2',
       takerFeePercent: 30,
       withdrawalFeePercent: 0,
+      currentWithdrawalFeePercent: 50,
     });
     expect(zeroed.ok && zeroed.operation[0]).toBe('liquidity_pool_update');
+  });
+
+  it('sorts reversed asset ids by instance number', () => {
+    const created = buildPoolCreate({
+      account: '1.2.5',
+      allowPlaceholder: false,
+      assetA: '1.3.113',
+      assetB: '1.3.20',
+      shareAsset: '1.3.200',
+      takerFeePercent: 20,
+      withdrawalFeePercent: 0,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    expect(created.swapped).toBe(true);
+    expect(created.operation[1]).toMatchObject({ asset_a: '1.3.20', asset_b: '1.3.113' });
+  });
+
+  it('rejects a minimum received amount of 0', () => {
+    const swap = buildPoolExchange({
+      account: '',
+      allowPlaceholder: true,
+      pool: '1.19.2',
+      sellAsset: '1.3.0',
+      sellAmount: '100000',
+      receiveAsset: '1.3.113',
+      minReceive: '0',
+    });
+    expect(swap.ok).toBe(false);
+    if (swap.ok) return;
+    expect(swap.errors).toContain('min_receive_positive');
+  });
+
+  it('omits blank update fields and blocks a taker change while withdrawal fee remains', () => {
+    const takerOnly = buildPoolUpdate({
+      account: '1.2.5',
+      allowPlaceholder: false,
+      pool: '1.19.2',
+      takerFeePercent: 30,
+      withdrawalFeePercent: null,
+      currentWithdrawalFeePercent: 0,
+    });
+    expect(takerOnly.ok).toBe(true);
+    if (!takerOnly.ok) return;
+    expect(takerOnly.operation[1]).toMatchObject({ taker_fee_percent: 30 });
+    expect(takerOnly.operation[1]).not.toHaveProperty('withdrawal_fee_percent');
+
+    const blocked = buildPoolUpdate({
+      account: '1.2.5',
+      allowPlaceholder: false,
+      pool: '1.19.2',
+      takerFeePercent: 30,
+      withdrawalFeePercent: null,
+      currentWithdrawalFeePercent: 50,
+    });
+    expect(blocked.ok).toBe(false);
+    if (blocked.ok) return;
+    expect(blocked.errors).toContain('taker_requires_zero_withdrawal');
   });
 });

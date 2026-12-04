@@ -67,7 +67,7 @@ type Estimate =
   | { kind: 'deposit'; usedA: string; usedB: string; shares: string }
   | { kind: 'depositEmpty' }
   | { kind: 'withdraw'; amountA: string; symbolA: string; amountB: string; symbolB: string }
-  | { kind: 'create' }
+  | { kind: 'create'; swapped: { symbolA: string; symbolB: string } | null }
   | { kind: 'update' }
   | { kind: 'delete' };
 
@@ -80,7 +80,14 @@ export function AmmPanel({ tool }: { tool: BatchTool }) {
     if (note.kind === 'deposit') return bi(`按当前比例，实际大约放入 ${note.usedA} 和 ${note.usedB}，得到约 ${note.shares} 份额。多出来的一边会留在池子里。`, `At the current ratio the pool takes about ${note.usedA} and ${note.usedB}, minting about ${note.shares} shares. Any extra stays in the pool.`);
     if (note.kind === 'depositEmpty') return bi('池子还是空的。第一笔添加只能由份额资产的发行者完成，份额数量取两边里较大的那个。', 'The pool is empty. Only the share-asset issuer can make the first deposit, and shares equal the larger amount.');
     if (note.kind === 'withdraw') return bi(`估计取回 ${note.amountA} ${note.symbolA} 和 ${note.amountB} ${note.symbolB}。已扣除撤出费。`, `Estimated return ${note.amountA} ${note.symbolA} and ${note.amountB} ${note.symbolB}, after the withdrawal fee.`);
-    if (note.kind === 'create') return bi('份额资产必须已经存在、供应为 0，而且发行者是当前账户。100 表示 1%，最大 10000。', 'The share asset must already exist with zero supply, and its issuer must be this account. 100 means 1%, maximum 10000.');
+    if (note.kind === 'create') {
+      const base = bi('份额资产必须已经存在、供应为 0，而且发行者是当前账户。100 表示 1%，最大 10000。', 'The share asset must already exist with zero supply, and its issuer must be this account. 100 means 1%, maximum 10000.');
+      if (!note.swapped) return base;
+      return bi(
+        `已按编号从小到大排序：${note.swapped.symbolA} 成为资产 A，${note.swapped.symbolB} 成为资产 B。${base}`,
+        `Sorted by id: ${note.swapped.symbolA} is now asset A and ${note.swapped.symbolB} is now asset B. ${base}`,
+      );
+    }
     if (note.kind === 'update') return bi('只有份额资产的发行者能改。撤出费只能改成 0。如果池子现在的撤出费不是 0，改吃单费时必须同时把撤出费改成 0。', 'Only the share-asset issuer can update fees. The withdrawal fee can only be changed to 0. If it is not already 0, a taker-fee change must set the withdrawal fee to 0 in the same operation.');
     return bi('这是次要操作。链上只允许删除两边余额都是 0 的池子，而且账户必须是份额资产的发行者。', 'This is secondary. The chain only deletes a pool when both balances are zero, and the account must be the share-asset issuer.');
   };
@@ -101,6 +108,8 @@ export function AmmPanel({ tool }: { tool: BatchTool }) {
   const [shareAsset, setShareAsset] = useState('');
   const [takerFee, setTakerFee] = useState('10');
   const [withdrawFee, setWithdrawFee] = useState('0');
+  const [updateTakerFee, setUpdateTakerFee] = useState('');
+  const [updateWithdrawFee, setUpdateWithdrawFee] = useState('');
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [preview, setPreview] = useState('');
   const [operation, setOperation] = useState<Operation | null>(null);
@@ -278,22 +287,34 @@ export function AmmPanel({ tool }: { tool: BatchTool }) {
     if (action === 'create') {
       void (async () => {
         try {
-          const found = await tool.queryNode('get_assets', [[assetA.trim().toUpperCase(), assetB.trim().toUpperCase(), shareAsset.trim().toUpperCase()], false]) as Array<{ id?: string } | null>;
+          const found = await tool.queryNode('get_assets', [[assetA.trim().toUpperCase(), assetB.trim().toUpperCase(), shareAsset.trim().toUpperCase()], false]) as Array<{ id?: string; symbol?: string } | null>;
           if (found.some((item) => !item?.id)) { setErrors(['asset']); return; }
           const [idA, idB, idShare] = found.map((item) => String(item!.id));
-          finish(buildPoolCreate({
+          const symbolOf = new Map(found.filter((item) => item?.id).map((item) => [String(item!.id), item!.symbol ?? String(item!.id)]));
+          const built = buildPoolCreate({
             account, allowPlaceholder: allow, assetA: idA, assetB: idB, shareAsset: idShare,
             takerFeePercent: Number(takerFee), withdrawalFeePercent: Number(withdrawFee),
-          }), { kind: 'create' });
+          });
+          const ordered = built.ok ? built.operation[1] as { asset_a: string; asset_b: string } : null;
+          finish(built, {
+            kind: 'create',
+            swapped: built.ok && built.swapped && ordered
+              ? { symbolA: symbolOf.get(ordered.asset_a) ?? ordered.asset_a, symbolB: symbolOf.get(ordered.asset_b) ?? ordered.asset_b }
+              : null,
+          });
         } catch (error) {
           setErrors([error instanceof Error ? error.message : 'asset']);
         }
       })();
     }
     if (action === 'update' && pool) {
-      const taker = takerFee.trim() === '' ? null : Number(takerFee);
-      const withdrawal = withdrawFee.trim() === '' ? null : Number(withdrawFee);
-      finish(buildPoolUpdate({ account, allowPlaceholder: allow, pool: pool.id, takerFeePercent: taker, withdrawalFeePercent: withdrawal }), { kind: 'update' });
+      const taker = updateTakerFee.trim() === '' ? null : Number(updateTakerFee);
+      const withdrawal = updateWithdrawFee.trim() === '' ? null : Number(updateWithdrawFee);
+      finish(buildPoolUpdate({
+        account, allowPlaceholder: allow, pool: pool.id,
+        takerFeePercent: taker, withdrawalFeePercent: withdrawal,
+        currentWithdrawalFeePercent: pool.withdrawalFeePercent,
+      }), { kind: 'update' });
     }
     if (action === 'delete' && pool) {
       finish(buildPoolDelete({ account, allowPlaceholder: allow, pool: pool.id, empty: pool.balanceA === 0n && pool.balanceB === 0n }), { kind: 'delete' });
@@ -399,7 +420,7 @@ export function AmmPanel({ tool }: { tool: BatchTool }) {
       ) : null}
       {action === 'create' ? (
         <div className="mt-3 grid gap-2">
-          <p className="text-xs text-muted-foreground">{bi('资产 A、资产 B 和份额资产都可以自定义。份额资产必须已经存在。两个费率都是 100 = 1%，最大 10000。', 'Asset A, asset B, and the share asset are customizable. The share asset must already exist. Both fees use 100 = 1%, maximum 10000.')}</p>
+          <p className="text-xs text-muted-foreground">{bi('资产 A、资产 B 和份额资产都可以自定义。份额资产必须已经存在，当前供应必须是 0，签名账户必须是它的发行者，它不能是市场发行资产，也不能已经绑定到另一个池子。两个费率都是 100 = 1%，最大 10000。链上要求资产 A 的编号小于资产 B；填反时预览会按编号排序并说明。', 'Asset A, asset B, and the share asset are customizable. The share asset must already exist, its current supply must be 0, the signing account must be its issuer, it cannot be a market-issued asset, and it cannot already be bound to another pool. Both fees use 100 = 1%, maximum 10000. The chain requires asset A’s id to be lower than asset B’s; if they are reversed, the preview sorts them and says so.')}</p>
           <label className="text-sm">{bi('资产 A', 'Asset A')}<input className={inputClass} value={assetA} onChange={(event) => setAssetA(event.target.value)} /></label>
           <label className="text-sm">{bi('资产 B', 'Asset B')}<input className={inputClass} value={assetB} onChange={(event) => setAssetB(event.target.value)} /></label>
           <label className="text-sm">{bi('份额资产', 'Share asset')}<input className={inputClass} value={shareAsset} onChange={(event) => setShareAsset(event.target.value)} /></label>
@@ -409,9 +430,9 @@ export function AmmPanel({ tool }: { tool: BatchTool }) {
       ) : null}
       {action === 'update' ? (
         <div className="mt-3 grid gap-2">
-          <p className="text-xs text-muted-foreground">{bi('可以改吃单费。撤出费只能改成 0。留空表示这次不改那一项。', 'You can change the taker fee. The withdrawal fee can only be updated to 0. Leave a field empty to leave it unchanged.')}</p>
-          <label className="text-sm">{bi('新的吃单费', 'New taker fee')}<input className={inputClass} value={takerFee} onChange={(event) => setTakerFee(event.target.value)} /></label>
-          <label className="text-sm">{bi('撤出费，只能填 0', 'Withdrawal fee, only 0')}<input className={inputClass} value={withdrawFee} onChange={(event) => setWithdrawFee(event.target.value)} /></label>
+          <p className="text-xs text-muted-foreground">{bi('留空表示不改那一项，空白不会写进操作。撤出费只能改成 0。只有当前撤出费已经是 0，或者这次同时把撤出费设为 0 时，才能修改吃单费。', 'Leave a field blank to leave it unchanged; a blank field is omitted. The withdrawal fee can only be set to 0. The taker fee can be changed only when the current withdrawal fee is 0, or when this update also sets the withdrawal fee to 0.')}</p>
+          <label className="text-sm">{bi('新的吃单费', 'New taker fee')}<input className={inputClass} value={updateTakerFee} onChange={(event) => setUpdateTakerFee(event.target.value)} placeholder={bi('留空则不改', 'Blank leaves it unchanged')} /></label>
+          <label className="text-sm">{bi('撤出费，只能填 0', 'Withdrawal fee, only 0')}<input className={inputClass} value={updateWithdrawFee} onChange={(event) => setUpdateWithdrawFee(event.target.value)} placeholder={bi('留空则不改', 'Blank leaves it unchanged')} /></label>
         </div>
       ) : null}
       {action === 'delete' ? <p className="mt-3 text-xs text-muted-foreground">{bi('删除是次要操作，只适用于空池，并且要由份额资产发行者签名。', 'Delete is secondary. It applies only to an empty pool and must be signed by the share-asset issuer.')}</p> : null}
