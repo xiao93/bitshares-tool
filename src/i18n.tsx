@@ -9,6 +9,7 @@ const STRINGS = {
   navAmm: ['AMM', 'AMM'],
   navTrade: ['交易', 'Trade'],
   navDecode: ['操作解码', 'Decode'],
+  navDust: ['换成 BTS', 'To BTS'],
   subtitle: ['用 CubWallet 签名。本页不接触私钥。', 'Signed with CubWallet. This page never sees your keys.'],
   langZh: ['中文', '中文'],
   langEn: ['EN', 'EN'],

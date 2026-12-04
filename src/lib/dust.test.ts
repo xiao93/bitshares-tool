@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import type { MarketFeeSpec, PoolState } from './amm.ts';
+import { choosePoolPlan, packDustPlans, type QuotedPool } from './dust.ts';
+
+const noFee: MarketFeeSpec = { enabled: false, makerPercent: 0, takerPercent: 0, maxFee: 0n };
+const core = '1.3.0';
+const coin = '1.3.113';
+const mid = '1.3.121';
+
+function pool(id: string, assetA: string, assetB: string, balanceA: bigint, balanceB: bigint): QuotedPool {
+  const state: PoolState = {
+    assetA, assetB, balanceA, balanceB,
+    takerFeePercent: 0, withdrawalFeePercent: 0,
+    virtualValue: balanceA * balanceB, shareSupply: 1000n,
+  };
+  return { id, state };
+}
+
+describe('dust to BTS', () => {
+  it('uses the direct pool with the better BTS output and ignores a richer two-hop path', () => {
+    const thin = pool('1.19.1', coin, core, 1_000_000n, 1_000_000n);
+    const deep = pool('1.19.2', core, coin, 5_000_000n, 1_000_000n);
+    const hopFirst = pool('1.19.3', coin, mid, 1_000_000n, 1_000_000n);
+    const hopSecond = pool('1.19.4', mid, core, 1_000_000n, 9_000_000n);
+    const plan = choosePoolPlan({
+      sellAsset: coin, sellAmount: 10_000n, sellFee: noFee, btsFee: noFee, slippage: 100,
+      directPools: [thin, deep],
+      hops: [{ midAsset: mid, midFee: noFee, first: hopFirst, second: hopSecond }],
+    });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.kind).toBe('direct');
+    expect(plan.legs).toHaveLength(1);
+    expect(plan.legs[0].poolId).toBe('1.19.2');
+    expect(plan.legs[0].receiveAsset).toBe(core);
+    expect(BigInt(plan.legs[0].minReceive) > 0n).toBe(true);
+    expect(plan.legs.every((leg) => leg.poolId.startsWith('1.19.'))).toBe(true);
+  });
+
+  it('uses a two-pool path only when no direct BTS pool can pay', () => {
+    const first = pool('1.19.5', coin, mid, 1_000_000n, 1_000_000n);
+    const second = pool('1.19.6', core, mid, 2_000_000n, 1_000_000n);
+    const plan = choosePoolPlan({
+      sellAsset: coin, sellAmount: 10_000n, sellFee: noFee, btsFee: noFee, slippage: 100,
+      directPools: [],
+      hops: [{ midAsset: mid, midFee: noFee, first, second }],
+    });
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.kind).toBe('hop');
+    expect(plan.legs.map((leg) => leg.poolId)).toEqual(['1.19.5', '1.19.6']);
+    expect(plan.legs[1].sellAmount).toBe(plan.legs[0].minReceive);
+    expect(plan.legs[1].receiveAsset).toBe(core);
+  });
+
+  it('marks a coin with no pool path, and refuses a minimum of 0', () => {
+    const none = choosePoolPlan({
+      sellAsset: coin, sellAmount: 10_000n, sellFee: noFee, btsFee: noFee, slippage: 100,
+      directPools: [], hops: [],
+    });
+    expect(none).toEqual({ ok: false, reason: 'no_pool' });
+    const zero = choosePoolPlan({
+      sellAsset: coin, sellAmount: 10_000n, sellFee: noFee, btsFee: noFee, slippage: 10000,
+      directPools: [pool('1.19.2', coin, core, 1_000_000n, 1_000_000n)],
+      hops: [],
+    });
+    expect(zero).toEqual({ ok: false, reason: 'zero_out' });
+  });
+
+  it('packs several pool swaps into one transaction and keeps a two-hop pair together', () => {
+    const direct = choosePoolPlan({
+      sellAsset: coin, sellAmount: 1000n, sellFee: noFee, btsFee: noFee, slippage: 50,
+      directPools: [pool('1.19.2', coin, core, 1_000_000n, 1_000_000n)], hops: [],
+    });
+    const plans = Array.from({ length: 12 }, () => direct);
+    const packed = packDustPlans({ account: '1.2.5', plans, limit: 10 });
+    expect(packed.ok).toBe(true);
+    if (!packed.ok) return;
+    expect(packed.operations).toHaveLength(10);
+    expect(packed.remaining).toBe(2);
+    expect(packed.operations.every((op) => op[0] === 'liquidity_pool_exchange')).toBe(true);
+    expect(JSON.stringify(packed.operations)).not.toContain('limit_order');
+
+    const hop = choosePoolPlan({
+      sellAsset: coin, sellAmount: 1000n, sellFee: noFee, btsFee: noFee, slippage: 50,
+      directPools: [],
+      hops: [{
+        midAsset: mid, midFee: noFee,
+        first: pool('1.19.5', coin, mid, 1_000_000n, 1_000_000n),
+        second: pool('1.19.6', mid, core, 1_000_000n, 1_000_000n),
+      }],
+    });
+    const mixed = packDustPlans({ account: '1.2.5', plans: [hop, hop, hop, hop, hop, hop], limit: 10 });
+    expect(mixed.ok).toBe(true);
+    if (!mixed.ok) return;
+    expect(mixed.operations).toHaveLength(10);
+    expect(mixed.packed).toBe(5);
+    expect(mixed.remaining).toBe(1);
+  });
+});
