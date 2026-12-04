@@ -5,7 +5,7 @@ import { errorMessage } from './lib/errors.ts';
 import { expirationError, expirationFromHours, expirationFromLocalInput, formatExpiration } from './lib/expiration.ts';
 import { MAINNET_CHAIN_ID, networkOf } from './lib/networks.ts';
 import { NodeClient, type ChainReader } from './lib/node.ts';
-import { operationsForChunk, type SubmitMode } from './lib/ops.ts';
+import { operationsForChunk, type Operation, type SubmitMode } from './lib/ops.ts';
 import { pollProposalIds } from './lib/proposal.ts';
 import { assignChunks, localPreview, lookupAccount, resolveRows, totalsByAsset, type ResolvedRow } from './lib/rows.ts';
 import {
@@ -620,6 +620,18 @@ export function useBatchTool() {
     resetBatch();
   }
 
+  async function queryNode(method: string, params: unknown[]) {
+    const client = nodeRef.current;
+    if (!client || !nodeReadyRef.current) throw new Error('公共节点还没有连上');
+    return client.call(method, params);
+  }
+
+  async function signOperations(operations: Operation[]) {
+    const provider = providerRef.current;
+    if (!provider) throw new Error('还没有检测到 CubWallet。');
+    return signAndBroadcast(provider, operations);
+  }
+
   return {
     fileProtocol,
     providerReady,
@@ -678,6 +690,8 @@ export function useBatchTool() {
     openConfirm,
     closeConfirm,
     runConfirmed,
+    queryNode,
+    signOperations,
     running,
     chunks,
     batchMode,
