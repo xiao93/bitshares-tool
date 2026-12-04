@@ -1,8 +1,8 @@
 /** One proposal_create still holds at most 10 transfers, and one proposal confirmation holds 10 of those. */
 export const WALLET_OPS_PER_LEVEL = 10;
 
-/** Direct transfer: one transaction may contain up to 2000 transfer operations. */
-export const DIRECT_BATCH = 2000;
+/** Direct transfer: one transaction may contain up to 2100 transfer operations. */
+export const DIRECT_BATCH = 2100;
 
 /**
  * One proposal confirmation can hold 10 proposal_create operations,

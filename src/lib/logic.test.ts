@@ -207,9 +207,9 @@ describe('operations and proposals', () => {
     expect(lastInner).toHaveLength(5);
     expect(() => operationsForChunk('proposal', '1.2.5', '1.2.9', Array.from({ length: PROPOSAL_BATCH + 1 }, (_, index) => okRow({ id: String(index) })), '2026-12-05T18:00:00')).toThrow(/100/);
     expect(() => operationsForChunk('transfer', '1.2.5', '1.2.9', [okRow()], null)).toThrow(/只能从当前连接的账户/);
-    const direct = Array.from({ length: 2000 }, (_, index) => okRow({ id: `d${index}` }));
-    expect(operationsForChunk('transfer', '1.2.5', '1.2.5', direct, null)).toHaveLength(2000);
-    expect(() => operationsForChunk('transfer', '1.2.5', '1.2.5', [...direct, okRow({ id: 'extra' })], null)).toThrow(/2000/);
+    const direct = Array.from({ length: 2100 }, (_, index) => okRow({ id: `d${index}` }));
+    expect(operationsForChunk('transfer', '1.2.5', '1.2.5', direct, null)).toHaveLength(2100);
+    expect(() => operationsForChunk('transfer', '1.2.5', '1.2.5', [...direct, okRow({ id: 'extra' })], null)).toThrow(/2100/);
   });
 
   it('previews the next confirmation with a placeholder account', () => {
