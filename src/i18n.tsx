@@ -118,6 +118,13 @@ const STRINGS = {
   hour24: ['24 小时', '24 hours'],
   day3: ['3 天', '3 days'],
   day7: ['7 天', '7 days'],
+  opPreview: ['操作预览', 'Operation preview'],
+  previewDirect: ['预览直接转账', 'Preview transfers'],
+  previewProposalOps: ['预览提议', 'Preview proposal'],
+  opPreviewHint: ['显示下一次确认会签名的操作。未连接钱包时，账户写成 1.2.x。上面的核对名单不变。', 'Shows the operations the next confirmation will sign. Without a wallet the account is 1.2.x. The checklist above stays as it is.'],
+  opDirectSummary: ['下一次确认 {n} 笔 transfer，从 {id} 转出。', 'Next confirmation: {n} transfer operation(s), from {id}.'],
+  opProposalSummary: ['下一次确认 {n} 笔，拆成 {proposals} 个 proposal_create。手续费账户 {payer}。转出账户 {from}。到期 {time}。', 'Next confirmation: {n} transfers in {proposals} proposal_create operation(s). Fee payer {payer}. Source {from}. Expires {time}.'],
+  opPlaceholder: ['未连接时预览里的账户是 1.2.x。签名会使用连接后的账户。', 'Without a wallet the preview account is 1.2.x. Signing uses the connected account.'],
 } as const;
 
 export type Key = keyof typeof STRINGS;

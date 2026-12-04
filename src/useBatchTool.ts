@@ -5,7 +5,7 @@ import { errorMessage } from './lib/errors.ts';
 import { expirationError, expirationFromHours, expirationFromLocalInput, formatExpiration } from './lib/expiration.ts';
 import { MAINNET_CHAIN_ID, networkOf } from './lib/networks.ts';
 import { NodeClient, type ChainReader } from './lib/node.ts';
-import { operationsForChunk, type Operation, type SubmitMode } from './lib/ops.ts';
+import { operationsForChunk, PLACEHOLDER_ACCOUNT, previewNextBatch, type Operation, type SubmitMode } from './lib/ops.ts';
 import { pollProposalIds } from './lib/proposal.ts';
 import { assignChunks, localPreview, lookupAccount, resolveRows, totalsByAsset, type ResolvedRow } from './lib/rows.ts';
 import {
@@ -620,6 +620,56 @@ export function useBatchTool() {
     resetBatch();
   }
 
+  function previewOperations(mode: SubmitMode): {
+    ok: true;
+    operations: Operation[];
+    feePayer: string;
+    transferFrom: string;
+    expiration: string | null;
+    placeholder: boolean;
+    rowCount: number;
+    proposalCount: number;
+  } | { ok: false; error: string } {
+    if (checkingCount > 0) return { ok: false, error: '正在向公共节点核对账户和资产。' };
+    if (invalidCount > 0) return { ok: false, error: '还有无效行。请删除或改掉后再提交。' };
+    if (hasSuccess && chunks.every((chunk) => chunk.status === 'success')) return { ok: false, error: '这批名单已经全部提交。' };
+    if (hasSuccess && batchMode && batchMode !== mode) return { ok: false, error: '请沿用已经开始的方式，完成剩余批次。' };
+    const sourceRows = hasSuccess
+      ? (chunks.find((chunk) => chunk.status !== 'success')?.rows ?? [])
+      : validRows;
+    if (sourceRows.length === 0) return { ok: false, error: '没有可以提交的转账。' };
+    if (mode === 'proposal' && proposalSourceText.trim()) {
+      if (proposalSourceChecking) return { ok: false, error: '正在核对转出账户' };
+      if (proposalSourceError) return { ok: false, error: proposalSourceError };
+      if (!proposalSource) return { ok: false, error: '请先确认转出账户存在' };
+    }
+    if (mode === 'proposal' && expiration.error) return { ok: false, error: expiration.error ?? '到期时间无效' };
+    const feePayer = accountId || PLACEHOLDER_ACCOUNT;
+    const transferFrom = mode === 'proposal' ? (proposalSource?.id ?? feePayer) : feePayer;
+    try {
+      const operations = previewNextBatch({
+        mode,
+        validRows: sourceRows,
+        feePayer,
+        transferFrom,
+        expiration: mode === 'proposal' ? expiration.value : null,
+      });
+      const rowCount = Math.min(sourceRows.length, batchSize(mode));
+      return {
+        ok: true,
+        operations,
+        feePayer,
+        transferFrom,
+        expiration: mode === 'proposal' ? expiration.value : null,
+        placeholder: feePayer === PLACEHOLDER_ACCOUNT,
+        rowCount,
+        proposalCount: mode === 'proposal' ? operations.length : 0,
+      };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  }
+
   async function queryNode(method: string, params: unknown[]) {
     const client = nodeRef.current;
     if (!client || !nodeReadyRef.current) throw new Error('公共节点还没有连上');
@@ -688,6 +738,7 @@ export function useBatchTool() {
     submitError,
     confirm,
     openConfirm,
+    previewOperations,
     closeConfirm,
     runConfirmed,
     queryNode,

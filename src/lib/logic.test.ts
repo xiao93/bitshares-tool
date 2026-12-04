@@ -3,7 +3,7 @@ import { formatInteger, toInteger } from './amount.ts';
 import { chunkItems, PROPOSAL_BATCH } from './chunk.ts';
 import { parseCsv } from './csv.ts';
 import { expirationError, expirationFromHours, expirationFromLocalInput } from './expiration.ts';
-import { operationsForChunk } from './ops.ts';
+import { operationsForChunk, previewNextBatch, proposalCreateOperation } from './ops.ts';
 import { findProposalId, findProposalIds, pollProposalId, proposalMatches } from './proposal.ts';
 import { assignChunks, lookupAccount, resolveRows, totalsByAsset, type ResolvedRow } from './rows.ts';
 import type { ChainReader } from './node.ts';
@@ -210,6 +210,50 @@ describe('operations and proposals', () => {
     const direct = Array.from({ length: 2000 }, (_, index) => okRow({ id: `d${index}` }));
     expect(operationsForChunk('transfer', '1.2.5', '1.2.5', direct, null)).toHaveLength(2000);
     expect(() => operationsForChunk('transfer', '1.2.5', '1.2.5', [...direct, okRow({ id: 'extra' })], null)).toThrow(/2000/);
+  });
+
+  it('previews the next confirmation with a placeholder account', () => {
+    const rows = Array.from({ length: 120 }, (_, index) => okRow({ id: `p${index}`, toId: `1.2.${index + 10}` }));
+    const direct = previewNextBatch({
+      mode: 'transfer',
+      validRows: rows,
+      feePayer: '',
+      transferFrom: '',
+      expiration: null,
+    });
+    expect(direct).toHaveLength(120);
+    expect(direct.every((op) => op[0] === 'transfer' && op[1].from === '1.2.x')).toBe(true);
+
+    const proposed = previewNextBatch({
+      mode: 'proposal',
+      validRows: rows,
+      feePayer: '1.2.x',
+      transferFrom: '1.2.17',
+      expiration: '2026-12-05T18:00:00',
+    });
+    expect(proposed).toHaveLength(10);
+    expect(proposed.every((op) => op[0] === 'proposal_create')).toBe(true);
+    expect(proposed[0][1]).toMatchObject({
+      fee_paying_account: '1.2.x',
+      expiration_time: '2026-12-05T18:00:00',
+    });
+    const inner = proposed[0][1].proposed_ops as [string, { from: string }][];
+    expect(inner).toHaveLength(10);
+    expect(inner[0][1].from).toBe('1.2.17');
+    expect((proposed[9][1].proposed_ops as unknown[])).toHaveLength(10);
+  });
+
+  it('wraps one operation in proposal_create', () => {
+    const inner = operationsForChunk('transfer', '1.2.9', '1.2.9', [okRow()], null)[0];
+    const proposal = proposalCreateOperation('1.2.5', '2026-12-05T18:00:00', [inner]);
+    expect(proposal[0]).toBe('proposal_create');
+    expect(proposal[1]).toMatchObject({
+      fee_paying_account: '1.2.5',
+      expiration_time: '2026-12-05T18:00:00',
+      extensions: [],
+    });
+    expect(proposal[1].proposed_ops).toEqual([inner]);
+    expect((proposal[1].proposed_ops as [string, { from: string }][])[0][1].from).toBe('1.2.9');
   });
 
   it('rejects an expiration that is too soon or too far', () => {

@@ -19,10 +19,25 @@ import {
   validateSymbol,
   type AssetFeeSchedule,
 } from '../lib/asset.ts';
+import { expirationError, expirationFromHours, expirationFromLocalInput, formatExpiration } from '../lib/expiration.ts';
 import { useI18n } from '../i18n.tsx';
+import { PLACEHOLDER_ACCOUNT, proposalCreateOperation, type Operation } from '../lib/ops.ts';
 import type { BatchTool } from '../useBatchTool.ts';
 
 const inputClass = 'mt-1.5 h-9 w-full border bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+const EXPIRATION_PRESETS = [
+  { hours: 1, key: 'hour1' },
+  { hours: 6, key: 'hour6' },
+  { hours: 24, key: 'hour24' },
+  { hours: 72, key: 'day3' },
+  { hours: 168, key: 'day7' },
+] as const;
+
+function localDateTimeValue(date: Date): string {
+  const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return shifted.toISOString().slice(0, 16);
+}
 
 const BIT_COPY: Record<string, [string, string, string, string]> = {
   charge_market_fee: ['收取市场手续费', 'Charge market fee', '允许交易时收取挂单/吃单费。', 'Market trades may be charged a fee.'],
@@ -95,6 +110,11 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
   const [prediction, setPrediction] = useState(false);
   const [fees, setFees] = useState<AssetFeeSchedule | null>(null);
   const [preview, setPreview] = useState('');
+  const [previewKind, setPreviewKind] = useState<'direct' | 'proposal' | null>(null);
+  const [proposalMeta, setProposalMeta] = useState<{ feePayer: string; issuer: string; expiration: string } | null>(null);
+  const [expirationChoice, setExpirationChoice] = useState<number | 'custom'>(24);
+  const [customExpiration, setCustomExpiration] = useState('');
+  const [issuerText, setIssuerText] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [signing, setSigning] = useState(false);
   const [txid, setTxid] = useState<string | null>(null);
@@ -138,9 +158,24 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
     return checked ? [...list, key] : list.filter((item) => item !== key);
   }
 
-  async function prepare() {
-    setTxid(null);
-    setSignError(null);
+  function chosenExpiration(): { value: string | null; error: string | null } {
+    if (expirationChoice === 'custom') {
+      if (!customExpiration) return { value: null, error: '请选择提议到期时间' };
+      const value = expirationFromLocalInput(customExpiration);
+      if (!value) return { value: null, error: '到期时间无效' };
+      return { value, error: expirationError(value) };
+    }
+    const value = expirationFromHours(expirationChoice);
+    return { value, error: expirationError(value) };
+  }
+
+  function clearPreview() {
+    setPreview('');
+    setPreviewKind(null);
+    setProposalMeta(null);
+  }
+
+  async function createOperation(issuer: string, allowMissingIssuer: boolean): Promise<Operation | null> {
     const localErrors: string[] = [];
     if (symbolError) localErrors.push(`symbol:${symbolError}`);
     if (precisionError) localErrors.push('precision');
@@ -155,7 +190,7 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
     }
     if (localErrors.length > 0) {
       setErrors(localErrors);
-      setPreview('');
+      clearPreview();
       return null;
     }
     try {
@@ -169,8 +204,8 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
         smartcoin || prediction ? resolveAssetIds(reader, [backing.trim() || 'BTS']).then((ids) => ids[0] ?? '') : Promise.resolve(''),
       ]);
       const built = buildAssetCreate({
-        issuer: tool.accountId,
-        allowMissingIssuer: !tool.accountId,
+        issuer,
+        allowMissingIssuer,
         symbol,
         precision: precisionNumber,
         description,
@@ -206,23 +241,90 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
       });
       if (!built.ok) {
         setErrors(built.errors);
-        setPreview('');
+        clearPreview();
         return null;
       }
       setErrors([]);
-      setPreview(JSON.stringify(built.operation, null, 2));
       return built.operation;
     } catch (error) {
       setErrors([error instanceof Error ? error.message : String(error)]);
-      setPreview('');
+      clearPreview();
       return null;
     }
   }
 
+  async function prepare() {
+    setTxid(null);
+    setSignError(null);
+    const operation = await createOperation(tool.accountId ?? '', !tool.accountId);
+    if (!operation) return null;
+    setPreviewKind('direct');
+    setProposalMeta(null);
+    setPreview(JSON.stringify(operation, null, 2));
+    return operation;
+  }
+
+  async function prepareProposal() {
+    setTxid(null);
+    setSignError(null);
+    const expiration = chosenExpiration();
+    if (!expiration.value || expiration.error) {
+      setErrors([expiration.error ?? '到期时间无效']);
+      clearPreview();
+      return null;
+    }
+    let issuer = tool.accountId ?? '';
+    if (issuerText.trim()) {
+      if (!tool.nodeReady) {
+        setErrors(['node_required']);
+        clearPreview();
+        return null;
+      }
+      try {
+        const [id] = await resolveAccountIds({ url: tool.nodeUrl, call: tool.queryNode }, [issuerText.trim()]);
+        issuer = id;
+      } catch (error) {
+        setErrors([error instanceof Error ? error.message : String(error)]);
+        clearPreview();
+        return null;
+      }
+    }
+    const operation = await createOperation(issuer, !issuer);
+    if (!operation) return null;
+    const feePayer = tool.accountId || PLACEHOLDER_ACCOUNT;
+    const proposal = proposalCreateOperation(feePayer, expiration.value, [operation]);
+    const issuerId = String((operation[1] as { issuer?: string }).issuer ?? issuer);
+    setPreviewKind('proposal');
+    setProposalMeta({ feePayer, issuer: issuerId, expiration: expiration.value });
+    setPreview(JSON.stringify(proposal, null, 2));
+    return proposal;
+  }
+
   async function sign() {
-    if (!tool.accountId) return;
+    if (!tool.accountId || previewKind !== 'direct') return;
     const operation = await prepare();
     if (!operation) return;
+    setSigning(true);
+    try {
+      const result = await tool.signOperations([operation]);
+      setTxid(result.txid);
+      setSignError(result.broadcasted ? null : bi('钱包没有标记为已广播。', 'The wallet did not mark this as broadcast.'));
+    } catch (error) {
+      setSignError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSigning(false);
+    }
+  }
+
+  async function signProposal() {
+    if (!tool.accountId || previewKind !== 'proposal') return;
+    const operation = await prepareProposal();
+    if (!operation) return;
+    const payer = (operation[1] as { fee_paying_account?: string }).fee_paying_account;
+    if (payer === PLACEHOLDER_ACCOUNT) {
+      setSignError('请先连接钱包，并选择付款账户。');
+      return;
+    }
     setSigning(true);
     try {
       const result = await tool.signOperations([operation]);
@@ -238,6 +340,10 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
   const cap = precisionError ? '' : humanSupplyCap(precisionNumber);
   const uiaBits = ASSET_BITS.filter((bit) => bit.group === 'uia');
   const bitBits = ASSET_BITS.filter((bit) => bit.group === 'bitasset');
+  const expirationNow = chosenExpiration();
+  const expirationLocal = expirationNow.value ? formatExpiration(expirationNow.value).local : '';
+  const minExpiration = localDateTimeValue(new Date(Date.now() + 30 * 60 * 1000));
+  const maxExpiration = localDateTimeValue(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000));
 
   function bitCard(bit: (typeof ASSET_BITS)[number]) {
     const copy = BIT_COPY[bit.key];
@@ -406,8 +512,37 @@ export function CreateAssetPanel({ tool }: { tool: BatchTool }) {
         <p className="mt-1 text-xs text-muted-foreground">{bi('可以先生成预览。未连接时，发行者会写成占位的 1.2.x，连接钱包后再签名会换成当前账户。核心兑换率里的 1.3.1 会被链替换。手续费由钱包补上。', 'You can preview before connecting. Until a wallet is connected the issuer is the placeholder 1.2.x, and signing replaces it with the connected account. The chain replaces 1.3.1 in the core exchange rate. The wallet fills in the fee.')}</p>
         <div className="mt-3 flex flex-wrap gap-2">
           <Button type="button" variant="outline" className="h-9" onClick={() => void prepare()}>{bi('生成预览', 'Build preview')}</Button>
-          <Button type="button" className="h-9" disabled={signing || !preview || !tool.accountId} onClick={() => void sign()}>{signing ? t('connecting') : bi('签名并广播', 'Sign and broadcast')}</Button>
+          <Button type="button" className="h-9" disabled={signing || previewKind !== 'direct' || !preview || !tool.accountId} onClick={() => void sign()}>{signing ? t('connecting') : bi('签名并广播', 'Sign and broadcast')}</Button>
         </div>
+
+        <div className="mt-6">
+          <h3 className="text-sm font-medium">{t('proposal')}</h3>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">{bi('把这笔 asset_create 放进 proposal_create。到期至少 30 分钟、最长 30 天。手续费由当前连接的账户支付。发行者是必须批准创建的账户；留空则发行者就是当前账户。发行者不是付款账户时，要等发行者批准后才会创建。', 'Wrap this asset_create in proposal_create. Expiration is at least 30 minutes and at most 30 days away. The connected account pays the proposal fee. The issuer is the account that must approve creation; leave it empty to use the connected account. If the issuer is not the fee payer, the asset is created only after the issuer approves.')}</p>
+          <label className="mt-3 block max-w-md text-sm">{bi('发行者', 'Issuer')}
+            <input className={inputClass} value={issuerText} placeholder={bi('留空则发行者是当前账户。可填账户名或 1.2.x', 'Empty uses the connected account. Name or 1.2.x')} onChange={(event) => setIssuerText(event.target.value)} />
+          </label>
+          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={t('duration')}>
+            {EXPIRATION_PRESETS.map((preset) => (
+              <Button key={preset.hours} type="button" variant={expirationChoice === preset.hours ? 'default' : 'outline'} className="h-8" aria-pressed={expirationChoice === preset.hours} onClick={() => setExpirationChoice(preset.hours)}>
+                {t(preset.key)}
+              </Button>
+            ))}
+            <Button type="button" variant={expirationChoice === 'custom' ? 'default' : 'outline'} className="h-8" aria-pressed={expirationChoice === 'custom'} onClick={() => setExpirationChoice('custom')}>{t('custom')}</Button>
+          </div>
+          {expirationChoice === 'custom' ? (
+            <input type="datetime-local" className="mt-2 h-9 max-w-xs border bg-card px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring" min={minExpiration} max={maxExpiration} value={customExpiration} onChange={(event) => setCustomExpiration(event.target.value)} />
+          ) : null}
+          {expirationNow.error ? <p className="mt-1 text-xs">{msg(expirationNow.error)}</p> : (
+            expirationLocal ? <p className="mt-1 text-xs text-muted-foreground">{t('expires', { time: expirationLocal })}</p> : null
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button type="button" variant="outline" className="h-9" onClick={() => void prepareProposal()}>{bi('生成预览', 'Build preview')}</Button>
+            <Button type="button" variant="secondary" className="h-9" disabled={signing || previewKind !== 'proposal' || !preview || !tool.accountId} onClick={() => void signProposal()}>{signing ? t('connecting') : t('signProposal')}</Button>
+          </div>
+        </div>
+        {previewKind === 'proposal' && proposalMeta ? (
+          <p className="mt-3 text-sm">{bi(`手续费账户 ${proposalMeta.feePayer}。发行者 ${proposalMeta.issuer}。到期 ${proposalMeta.expiration} UTC。`, `Fee payer ${proposalMeta.feePayer}. Issuer ${proposalMeta.issuer}. Expires ${proposalMeta.expiration} UTC.`)}{proposalMeta.feePayer === PLACEHOLDER_ACCOUNT ? ` ${bi('未连接时账户是 1.2.x，连接后请重新生成预览。', 'Without a wallet the account is 1.2.x. Build the preview again after connecting.')}` : ''}</p>
+        ) : null}
         {errors.length > 0 ? <ul className="mt-2 list-disc pl-5 text-sm">{errors.map((error) => <li key={error}>{assetErrorText(lang, error) === error ? msg(error) : assetErrorText(lang, error)}</li>)}</ul> : null}
         {preview ? <pre className="mt-3 overflow-x-auto border bg-card p-3 text-xs leading-5">{preview}</pre> : null}
         {txid ? <p className="mt-2 break-all font-mono text-xs">txid {txid}</p> : null}

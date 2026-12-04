@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -10,6 +11,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { PROPOSAL_BATCH, DIRECT_BATCH } from '../lib/chunk.ts';
 import { useI18n } from '../i18n.tsx';
+import type { SubmitMode } from '../lib/ops.ts';
 import type { BatchTool } from '../useBatchTool.ts';
 
 function localDateTimeValue(date: Date): string {
@@ -31,6 +33,18 @@ export function SubmitPanel({ tool }: { tool: BatchTool }) {
   const proposalBlock = tool.blockReason('proposal');
   const minExpiration = localDateTimeValue(new Date(Date.now() + 30 * 60 * 1000));
   const maxExpiration = localDateTimeValue(new Date(Date.now() + 30 * 24 * 60 * 60 * 1000));
+  const [shown, setShown] = useState<Extract<ReturnType<BatchTool['previewOperations']>, { ok: true }> | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  function showOps(mode: SubmitMode) {
+    const result = tool.previewOperations(mode);
+    if (!result.ok) {
+      setShown(null);
+      setPreviewError(result.error);
+      return;
+    }
+    setPreviewError(null);
+    setShown(result);
+  }
   const memoOnOther = Boolean(
     tool.proposalSource
     && tool.accountId
@@ -120,6 +134,27 @@ export function SubmitPanel({ tool }: { tool: BatchTool }) {
           {tool.hasSuccess && tool.batchMode === 'proposal' ? t('continueProposal') : t('signProposal')}
         </Button>
         {proposalBlock ? <p className="mt-1 text-xs text-muted-foreground">{msg(proposalBlock)}</p> : null}
+      </div>
+
+      <div className="mt-6 border-t pt-4">
+        <h3 className="text-sm font-medium">{t('opPreview')}</h3>
+        <p className="mt-1 text-sm text-muted-foreground">{t('opPreviewHint')}</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button type="button" variant="outline" className="h-9" onClick={() => showOps('transfer')}>{t('previewDirect')}</Button>
+          <Button type="button" variant="outline" className="h-9" onClick={() => showOps('proposal')}>{t('previewProposalOps')}</Button>
+        </div>
+        {previewError ? <p className="mt-2 text-sm">{msg(previewError)}</p> : null}
+        {shown ? (
+          <>
+            <p className="mt-2 text-sm">
+              {shown.proposalCount > 0
+                ? t('opProposalSummary', { n: shown.rowCount, proposals: shown.proposalCount, payer: shown.feePayer, from: shown.transferFrom, time: shown.expiration ? `${shown.expiration} UTC` : '' })
+                : t('opDirectSummary', { n: shown.rowCount, id: shown.feePayer })}
+            </p>
+            {shown.placeholder ? <p className="mt-1 text-xs text-muted-foreground">{t('opPlaceholder')}</p> : null}
+            <pre className="mt-3 overflow-x-auto border bg-card p-3 text-xs leading-5">{JSON.stringify(shown.operations, null, 2)}</pre>
+          </>
+        ) : null}
       </div>
       {tool.submitError ? <p className="mt-3 text-sm" role="status">{msg(tool.submitError)}</p> : null}
 
