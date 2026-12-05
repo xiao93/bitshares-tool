@@ -14,6 +14,7 @@ const STRINGS = {
   navIssue: ['批量发行', 'Batch issue'],
   navAssetAdmin: ['资产管理', 'Asset admin'],
   navAuthority: ['账户权限', 'Permissions'],
+  navExplore: ['账户查询', 'Account'],
   proposalsLead: ['填账户名或 1.2.x，查询需要该账户批准的提案。也可以直接填提案编号 1.10.x。账户默认是当前连接的 CubWallet 账户，可以改。', 'Enter an account name or 1.2.x to load proposals that account must approve, or a proposal id 1.10.x. The account defaults to the connected CubWallet account and can be edited.'],
   proposalLimitNote: ['节点通常不带发起人字段。它也不提供权限内部的权重，也不列出还缺哪些密钥。按账户查询只返回需要该账户批准的提案。', 'The node usually has no proposer field. It also does not provide authority weights, or which keys are still missing. An account query only returns proposals that account must approve.'],
   proposalQuery: ['账户或提案编号', 'Account or proposal id'],

@@ -8,6 +8,7 @@ import { ProposalsPanel } from './components/ProposalsPanel.tsx';
 import { IssuePanel } from './components/IssuePanel.tsx';
 import { AssetAdminPanel } from './components/AssetAdminPanel.tsx';
 import { AuthorityPanel } from './components/AuthorityPanel.tsx';
+import { ExplorePanel } from './components/ExplorePanel.tsx';
 import { CsvPanel } from './components/CsvPanel.tsx';
 import { PreviewPanel } from './components/PreviewPanel.tsx';
 import { ResultPanel } from './components/ResultPanel.tsx';
@@ -18,7 +19,7 @@ import { useI18n, type Key } from './i18n.tsx';
 import { useTheme } from './theme.tsx';
 import { useBatchTool } from './useBatchTool.ts';
 
-type View = 'transfer' | 'asset' | 'amm' | 'trade' | 'decode' | 'dust' | 'proposals' | 'issue' | 'assetAdmin' | 'authority';
+type View = 'transfer' | 'asset' | 'amm' | 'trade' | 'decode' | 'dust' | 'proposals' | 'issue' | 'assetAdmin' | 'authority' | 'explore';
 
 function viewTitle(view: View): Key {
   if (view === 'asset') return 'navCreate';
@@ -30,6 +31,7 @@ function viewTitle(view: View): Key {
   if (view === 'issue') return 'navIssue';
   if (view === 'assetAdmin') return 'navAssetAdmin';
   if (view === 'authority') return 'navAuthority';
+  if (view === 'explore') return 'navExplore';
   return 'title';
 }
 
@@ -81,6 +83,7 @@ export default function App() {
         <button type="button" className={view === 'issue' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'issue'} onClick={() => setView('issue')}>{t('navIssue')}</button>
         <button type="button" className={view === 'assetAdmin' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'assetAdmin'} onClick={() => setView('assetAdmin')}>{t('navAssetAdmin')}</button>
         <button type="button" className={view === 'authority' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'authority'} onClick={() => setView('authority')}>{t('navAuthority')}</button>
+        <button type="button" className={view === 'explore' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'explore'} onClick={() => setView('explore')}>{t('navExplore')}</button>
       </div>
       <main>
         {view === 'transfer' ? (
@@ -106,8 +109,10 @@ export default function App() {
           <IssuePanel tool={tool} />
         ) : view === 'assetAdmin' ? (
           <AssetAdminPanel tool={tool} />
-        ) : (
+        ) : view === 'authority' ? (
           <AuthorityPanel tool={tool} />
+        ) : (
+          <ExplorePanel tool={tool} />
         )}
       </main>
       {view === 'transfer' ? (

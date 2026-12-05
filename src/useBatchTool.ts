@@ -671,9 +671,13 @@ export function useBatchTool() {
   }
 
   async function queryNode(method: string, params: unknown[]) {
+    return queryApi('database', method, params);
+  }
+
+  async function queryApi(api: string, method: string, params: unknown[]) {
     const client = nodeRef.current;
     if (!client || !nodeReadyRef.current) throw new Error('公共节点还没有连上');
-    return client.call(method, params);
+    return client.callApi(api, method, params);
   }
 
   async function signOperations(operations: Operation[]) {
@@ -742,6 +746,7 @@ export function useBatchTool() {
     closeConfirm,
     runConfirmed,
     queryNode,
+    queryApi,
     signOperations,
     running,
     chunks,

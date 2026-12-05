@@ -37,15 +37,19 @@ export class NodeClient implements ChainReader {
   }
 
   async call(method: string, params: unknown[]): Promise<unknown> {
+    return this.callApi('database', method, params);
+  }
+
+  async callApi(api: string, method: string, params: unknown[]): Promise<unknown> {
     await this.connect();
     try {
-      return await this.raw(method, params);
+      return await this.raw(api, method, params);
     } catch (error) {
       const message = errorMessage(error);
       if (!message.includes('断开') && !message.includes('超时')) throw error;
       this.closeSocket();
       await this.connect();
-      return this.raw(method, params);
+      return this.raw(api, method, params);
     }
   }
 
@@ -58,7 +62,7 @@ export class NodeClient implements ChainReader {
     for (const url of this.urls) {
       try {
         await this.open(url);
-        const chainId = await this.raw('get_chain_id', []);
+        const chainId = await this.raw('database', 'get_chain_id', []);
         if (chainId !== this.chainId) throw new Error(`chain id 不匹配（${String(chainId)}）`);
         this.url = url;
         return;
@@ -108,7 +112,7 @@ export class NodeClient implements ChainReader {
     });
   }
 
-  private raw(method: string, params: unknown[]): Promise<unknown> {
+  private raw(api: string, method: string, params: unknown[]): Promise<unknown> {
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error('节点连接已断开'));
@@ -130,7 +134,7 @@ export class NodeClient implements ChainReader {
           reject(error);
         },
       });
-      ws.send(JSON.stringify({ id, method: 'call', params: ['database', method, params] }));
+      ws.send(JSON.stringify({ id, method: 'call', params: [api, method, params] }));
     });
   }
 
