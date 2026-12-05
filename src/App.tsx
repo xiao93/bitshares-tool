@@ -5,6 +5,7 @@ import { CreateAssetPanel } from './components/CreateAssetPanel.tsx';
 import { DecodePanel } from './components/DecodePanel.tsx';
 import { DustPanel } from './components/DustPanel.tsx';
 import { ProposalsPanel } from './components/ProposalsPanel.tsx';
+import { IssuePanel } from './components/IssuePanel.tsx';
 import { CsvPanel } from './components/CsvPanel.tsx';
 import { PreviewPanel } from './components/PreviewPanel.tsx';
 import { ResultPanel } from './components/ResultPanel.tsx';
@@ -15,7 +16,7 @@ import { useI18n, type Key } from './i18n.tsx';
 import { useTheme } from './theme.tsx';
 import { useBatchTool } from './useBatchTool.ts';
 
-type View = 'transfer' | 'asset' | 'amm' | 'trade' | 'decode' | 'dust' | 'proposals';
+type View = 'transfer' | 'asset' | 'amm' | 'trade' | 'decode' | 'dust' | 'proposals' | 'issue';
 
 function viewTitle(view: View): Key {
   if (view === 'asset') return 'navCreate';
@@ -24,6 +25,7 @@ function viewTitle(view: View): Key {
   if (view === 'decode') return 'navDecode';
   if (view === 'dust') return 'navDust';
   if (view === 'proposals') return 'navProposals';
+  if (view === 'issue') return 'navIssue';
   return 'title';
 }
 
@@ -72,6 +74,7 @@ export default function App() {
         <button type="button" className={view === 'decode' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'decode'} onClick={() => setView('decode')}>{t('navDecode')}</button>
         <button type="button" className={view === 'dust' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'dust'} onClick={() => setView('dust')}>{t('navDust')}</button>
         <button type="button" className={view === 'proposals' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'proposals'} onClick={() => setView('proposals')}>{t('navProposals')}</button>
+        <button type="button" className={view === 'issue' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'issue'} onClick={() => setView('issue')}>{t('navIssue')}</button>
       </div>
       <main>
         {view === 'transfer' ? (
@@ -91,8 +94,10 @@ export default function App() {
           <DecodePanel tool={tool} />
         ) : view === 'dust' ? (
           <DustPanel tool={tool} />
-        ) : (
+        ) : view === 'proposals' ? (
           <ProposalsPanel tool={tool} />
+        ) : (
+          <IssuePanel tool={tool} />
         )}
       </main>
       {view === 'transfer' ? (
