@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MarketFeeSpec, PoolState } from './amm.ts';
 import { expirationFromHours } from './expiration.ts';
-import { DUST_PACK, choosePoolPlan, packDustPlans, wrapDustProposal, type QuotedPool } from './dust.ts';
+import { DUST_PACK, choosePoolPlan, packDustPlans, sortDustByBtsValue, wrapDustProposal, type QuotedPool } from './dust.ts';
 import type { Operation } from './ops.ts';
 
 const noFee: MarketFeeSpec = { enabled: false, makerPercent: 0, takerPercent: 0, maxFee: 0n };
@@ -53,6 +53,45 @@ describe('dust to BTS', () => {
     expect(plan.legs.map((leg) => leg.poolId)).toEqual(['1.19.5', '1.19.6']);
     expect(plan.legs[1].sellAmount).toBe(plan.legs[0].minReceive);
     expect(plan.legs[1].receiveAsset).toBe(core);
+  });
+
+  it('sorts by the pool BTS estimate, largest first, and parks coins with no estimate', () => {
+    const rich = choosePoolPlan({
+      sellAsset: coin, sellAmount: 100_000n, sellFee: noFee, btsFee: noFee, slippage: 100,
+      directPools: [pool('1.19.2', coin, core, 5_000_000n, 5_000_000n)], hops: [],
+    });
+    const small = choosePoolPlan({
+      sellAsset: coin, sellAmount: 1_000n, sellFee: noFee, btsFee: noFee, slippage: 100,
+      directPools: [pool('1.19.1', coin, core, 1_000_000n, 1_000_000n)], hops: [],
+    });
+    const hop = choosePoolPlan({
+      sellAsset: coin, sellAmount: 10_000n, sellFee: noFee, btsFee: noFee, slippage: 100,
+      directPools: [],
+      hops: [{
+        midAsset: mid, midFee: noFee,
+        first: pool('1.19.5', coin, mid, 1_000_000n, 1_000_000n),
+        second: pool('1.19.6', mid, core, 1_000_000n, 1_000_000n),
+      }],
+    });
+    expect(rich.ok && small.ok && hop.ok).toBe(true);
+    if (!rich.ok || !small.ok || !hop.ok) return;
+    expect(rich.expectedBts > hop.expectedBts && hop.expectedBts > small.expectedBts).toBe(true);
+    const input = [
+      { id: '1.3.50', symbol: 'ZEPH', expectedBts: null },
+      { id: '1.3.9', symbol: 'SMALL', expectedBts: small.expectedBts },
+      { id: '1.3.20', symbol: 'USD', expectedBts: small.expectedBts },
+      { id: '1.3.10', symbol: 'USD', expectedBts: small.expectedBts },
+      { id: '1.3.3', symbol: 'RICH', expectedBts: rich.expectedBts },
+      { id: '1.3.8', symbol: 'HOP', expectedBts: hop.expectedBts },
+      { id: '1.3.4', symbol: 'BETA', expectedBts: 0n },
+      { id: '1.3.2', symbol: 'BETA', expectedBts: null },
+    ];
+    const sorted = sortDustByBtsValue(input);
+    expect(sorted.map((item) => item.symbol)).toEqual(['RICH', 'HOP', 'SMALL', 'USD', 'USD', 'BETA', 'BETA', 'ZEPH']);
+    expect(sorted.filter((item) => item.symbol === 'USD').map((item) => item.id)).toEqual(['1.3.10', '1.3.20']);
+    expect(sorted.filter((item) => item.symbol === 'BETA').map((item) => item.id)).toEqual(['1.3.2', '1.3.4']);
+    expect(input.map((item) => item.id)).toEqual(['1.3.50', '1.3.9', '1.3.20', '1.3.10', '1.3.3', '1.3.8', '1.3.4', '1.3.2']);
+    expect(DUST_PACK).toBe(100);
   });
 
   it('marks a coin with no pool path, and refuses a minimum of 0', () => {

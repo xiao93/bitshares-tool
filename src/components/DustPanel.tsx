@@ -7,6 +7,7 @@ import {
   DUST_PACK,
   choosePoolPlan,
   packDustPlans,
+  sortDustByBtsValue,
   wrapDustProposal,
   type DustPlan,
   type HopCandidate,
@@ -359,8 +360,8 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
       <h2 className="text-sm font-medium">{bi('可以换的币', 'Coins you can swap')}</h2>
       <p className="mt-1 text-sm leading-6 text-muted-foreground">
         {bi(
-          '连接钱包后列出账户里不是 BTS 的余额。勾选要换的币，没勾的不会动。只走流动池：优先这个币和 BTS 的直接池；没有的话再找一条两跳的流动池路径。找不到就标成不能换，不会改用订单簿。默认数量是全部可用余额。滑点 100 表示 1%。最少收到按估计值减去滑点，而且不会是 0。',
-          'After you connect, this lists every non-BTS balance. Only checked coins are swapped. Swaps use liquidity pools only: a direct pool with BTS first, otherwise one two-pool path. If neither exists, the coin cannot be swapped, and the order book is not used. The amount defaults to the full balance. Slippage 100 means 1%. The minimum received is the estimate minus slippage, and it is never 0.',
+          '连接钱包后列出账户里不是 BTS 的余额，按估计能换到的 BTS 从多到少排。没有路径或估不出来的排在后面，相同估值按符号再按资产编号。勾选要换的币，没勾的不会动。只走流动池：优先这个币和 BTS 的直接池；没有的话再找一条两跳的流动池路径。找不到就标成不能换，不会改用订单簿。默认数量是全部可用余额。滑点 100 表示 1%。最少收到按估计值减去滑点，而且不会是 0。',
+          'After you connect, this lists every non-BTS balance, largest estimated BTS value first. Coins with no route or no estimate follow, and equal values stay in symbol then asset-id order. Only checked coins are swapped. Swaps use liquidity pools only: a direct pool with BTS first, otherwise one two-pool path. If neither exists, the coin cannot be swapped, and the order book is not used. The amount defaults to the full balance. Slippage 100 means 1%. The minimum received is the estimate minus slippage, and it is never 0.',
         )}
       </p>
       {!tool.accountId ? (
@@ -383,8 +384,10 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
         </div>
       ) : null}
       <ul className="mt-3 flex flex-col gap-2">
-        {coins.map((coin) => {
+        {sortDustByBtsValue(coins.map((coin) => {
           const plan = planOf(coin);
+          return { coin, plan, id: coin.id, symbol: coin.symbol, expectedBts: plan.ok ? plan.expectedBts : null };
+        })).map(({ coin, plan }) => {
           const path = plan.ok ? plan.legs.map((leg) => leg.poolId).join(' → ') : '';
           return (
             <li key={coin.id} className="border px-3 py-2 text-sm">

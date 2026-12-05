@@ -119,6 +119,36 @@ function bestHop(input: {
   return best;
 }
 
+export type DustValueRank = {
+  id: string;
+  symbol: string;
+  /** Positive BTS units from choosePoolPlan. Null, zero, or negative means no usable estimate. */
+  expectedBts: bigint | null;
+};
+
+function rankedBts(value: bigint | null): bigint | null {
+  return value !== null && value > 0n ? value : null;
+}
+
+function compareRankKey(a: DustValueRank, b: DustValueRank): number {
+  if (a.symbol !== b.symbol) return a.symbol < b.symbol ? -1 : 1;
+  if (a.id !== b.id) return a.id < b.id ? -1 : 1;
+  return 0;
+}
+
+/** Largest BTS estimate first. Coins without a usable route follow, ordered by symbol then asset id. */
+export function sortDustByBtsValue<T extends DustValueRank>(coins: readonly T[]): T[] {
+  return coins.map((coin, index) => ({ coin, index })).sort((a, b) => {
+    const left = rankedBts(a.coin.expectedBts);
+    const right = rankedBts(b.coin.expectedBts);
+    if (left !== null && right === null) return -1;
+    if (left === null && right !== null) return 1;
+    if (left !== null && right !== null && left !== right) return left > right ? -1 : 1;
+    const key = compareRankKey(a.coin, b.coin);
+    return key !== 0 ? key : a.index - b.index;
+  }).map((item) => item.coin);
+}
+
 /** Direct BTS pool first. A two-pool path is used only when no direct pool can pay more than 0. */
 export function choosePoolPlan(input: {
   sellAsset: string;
