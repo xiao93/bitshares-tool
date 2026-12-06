@@ -1,3 +1,11 @@
+# bitshares tool
+
+公开站点：https://bitshares-tool.deed.page/
+
+登录和签名使用 [CubWallet](https://cubwallet.github.io/)。
+
+本地开发：`npm install`，测试：`npm test`，构建：`npm run build`。
+
 # 批量转账台
 
 一个独立的静态网页。用 [CubWallet](https://cubwallet.github.io/) 浏览器扩展登录 BitShares 账户并签名，不修改钱包本身。
