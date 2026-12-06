@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { AmmPanel } from './components/AmmPanel.tsx';
 import { TradePanel } from './components/TradePanel.tsx';
 import { CreateAssetPanel } from './components/CreateAssetPanel.tsx';
@@ -12,6 +12,7 @@ import { ExplorePanel } from './components/ExplorePanel.tsx';
 import { DebtPanel } from './components/DebtPanel.tsx';
 import { VotePanel } from './components/VotePanel.tsx';
 import { LockPanel } from './components/LockPanel.tsx';
+const TxBuildPanel = lazy(() => import('./components/TxBuildPanel.tsx').then((module) => ({ default: module.TxBuildPanel })));
 import { CsvPanel } from './components/CsvPanel.tsx';
 import { PreviewPanel } from './components/PreviewPanel.tsx';
 import { ResultPanel } from './components/ResultPanel.tsx';
@@ -22,7 +23,7 @@ import { useI18n, type Key } from './i18n.tsx';
 import { useTheme } from './theme.tsx';
 import { useBatchTool } from './useBatchTool.ts';
 
-type View = 'transfer' | 'asset' | 'amm' | 'trade' | 'decode' | 'dust' | 'proposals' | 'issue' | 'assetAdmin' | 'authority' | 'explore' | 'debt' | 'vote' | 'lock';
+type View = 'transfer' | 'asset' | 'amm' | 'trade' | 'decode' | 'dust' | 'proposals' | 'issue' | 'assetAdmin' | 'authority' | 'explore' | 'debt' | 'vote' | 'lock' | 'builder';
 
 function viewTitle(view: View): Key {
   if (view === 'asset') return 'navCreate';
@@ -38,6 +39,7 @@ function viewTitle(view: View): Key {
   if (view === 'debt') return 'navDebt';
   if (view === 'vote') return 'navVote';
   if (view === 'lock') return 'navLock';
+  if (view === 'builder') return 'navTx';
   return 'title';
 }
 
@@ -93,6 +95,7 @@ export default function App() {
         <button type="button" className={view === 'debt' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'debt'} onClick={() => setView('debt')}>{t('navDebt')}</button>
         <button type="button" className={view === 'vote' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'vote'} onClick={() => setView('vote')}>{t('navVote')}</button>
         <button type="button" className={view === 'lock' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'lock'} onClick={() => setView('lock')}>{t('navLock')}</button>
+        <button type="button" className={view === 'builder' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'builder'} onClick={() => setView('builder')}>{t('navTx')}</button>
       </div>
       <main>
         {view === 'transfer' ? (
@@ -126,8 +129,12 @@ export default function App() {
           <DebtPanel tool={tool} />
         ) : view === 'vote' ? (
           <VotePanel tool={tool} />
-        ) : (
+        ) : view === 'lock' ? (
           <LockPanel tool={tool} />
+        ) : (
+          <Suspense fallback={<p className="pt-6 text-sm text-muted-foreground">…</p>}>
+            <TxBuildPanel tool={tool} />
+          </Suspense>
         )}
       </main>
       {view === 'transfer' ? (
