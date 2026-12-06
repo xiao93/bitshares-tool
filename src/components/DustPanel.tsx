@@ -365,8 +365,8 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
       <h2 className="text-sm font-medium">{bi('可以换的币', 'Coins you can swap')}</h2>
       <p className="mt-1 text-sm leading-6 text-muted-foreground">
         {bi(
-          '连接钱包后列出账户里不是 BTS 的余额，按估计能换到的 BTS 从多到少排。没有路径或估不出来的排在后面。只走流动池，最多两跳，每一跳比较全部池子，选到手最多的。两跳的第二跳按第一跳的预期数量报价，滑点只打在最终最少收到上。估计到手低于这笔兑换的链上手续费时标成不划算，默认不选。',
-          'After you connect, this lists every non-BTS balance, largest estimated BTS value first. Coins with no route follow. Swaps use liquidity pools only, at most two hops, and every pool on a hop is compared so the route with the most BTS is kept. The second hop is quoted on the first hop’s expected output, and slippage is applied once to the final minimum. A coin whose estimate is below the chain fee is marked not worth swapping and stays unchecked.',
+          '连接钱包后列出账户里不是 BTS 的余额，按估计能换到的 BTS 从多到少排。没有路径或估不出来的排在后面。只走流动池，最多两跳，每一跳比较全部池子，选到手最多的。直接换成 BTS 时，滑点只打在最少收到上。两跳把滑点拆成两段，最坏情况仍不超过你设的滑点；第二跳只卖出第一跳保证能拿到的中间币。第一跳如果高于这个最少数量，多出来的中间币会留在账户里。估计到手低于这笔兑换的链上手续费时标成不划算，默认不选。',
+          'After you connect, this lists every non-BTS balance, largest estimated BTS value first. Coins with no route follow. Swaps use liquidity pools only, at most two hops, and every pool on a hop is compared so the route with the most BTS is kept. A direct swap applies slippage once, to the minimum received. A two-hop route splits that slippage across both legs so the worst case still stays within the slippage you set, and the second hop sells only the intermediate amount the first hop guarantees. If the first hop fills above that minimum, the extra intermediate asset stays in the account. A coin whose estimate is below the chain fee is marked not worth swapping and stays unchecked.',
         )}
       </p>
       {!tool.accountId ? (
@@ -408,6 +408,7 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
                       {plan.kind === 'direct' ? bi('直接池 ', 'Direct pool ') : bi('两跳 ', 'Two pools ')}
                       {path}
                       {bi(` · 估计 ${human(plan.expectedBts, corePrecision)} BTS`, ` · about ${human(plan.expectedBts, corePrecision)} BTS`)}
+                      {plan.kind === 'hop' ? bi(` · 保底 ${human(plan.minBts, corePrecision)} BTS。第一跳如果高于最少收到，中间币可能留下一点。`, ` · guaranteed ${human(plan.minBts, corePrecision)} BTS. If the first hop fills above its minimum, a little of the intermediate asset can remain.`) : ''}
                       {fee !== null ? bi(` · 手续费 ${human(fee, corePrecision)} BTS · 净 ${human(plan.expectedBts - fee, corePrecision)} BTS`, ` · fee ${human(fee, corePrecision)} BTS · net ${human(plan.expectedBts - fee, corePrecision)} BTS`) : ''}
                       {uneconomic ? bi(' · 不划算', ' · not worth the fee') : ''}
                     </span>

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MarketFeeSpec, PoolState } from './amm.ts';
 import { expirationFromHours } from './expiration.ts';
-import { DUST_PACK, choosePoolPlan, liquidityPoolExchangeFee, packDustPlans, sortDustByBtsValue, wrapDustProposal, type QuotedPool } from './dust.ts';
-import { minAfterSlippage } from './amm.ts';
+import { DUST_PACK, choosePoolPlan, hopLegSlippage, liquidityPoolExchangeFee, packDustPlans, sortDustByBtsValue, wrapDustProposal, type QuotedPool } from './dust.ts';
+import { minAfterSlippage, quoteSwap } from './amm.ts';
 import type { Operation } from './ops.ts';
 
 const noFee: MarketFeeSpec = { enabled: false, makerPercent: 0, takerPercent: 0, maxFee: 0n };
@@ -36,7 +36,8 @@ describe('dust to BTS', () => {
     expect(plan.legs).toHaveLength(1);
     expect(plan.legs[0].poolId).toBe('1.19.2');
     expect(plan.legs[0].receiveAsset).toBe(core);
-    expect(BigInt(plan.legs[0].minReceive) > 0n).toBe(true);
+    expect(plan.legs[0].minReceive).toBe(minAfterSlippage(plan.expectedBts, 100).toString());
+    expect(plan.minBts).toBe(plan.expectedBts * 9900n / 10000n);
     expect(plan.legs.every((leg) => leg.poolId.startsWith('1.19.'))).toBe(true);
   });
 
@@ -52,9 +53,16 @@ describe('dust to BTS', () => {
     if (!plan.ok) return;
     expect(plan.kind).toBe('hop');
     expect(plan.legs.map((leg) => leg.poolId)).toEqual(['1.19.5', '1.19.6']);
-    expect(plan.legs[1].sellAmount).toBe(plan.legs[0].expected.toString());
-    expect(plan.legs[0].minReceive).toBe(plan.legs[0].expected.toString());
-    expect(plan.legs[1].minReceive).toBe(minAfterSlippage(plan.expectedBts, 100).toString());
+    const legSlip = hopLegSlippage(100);
+    expect(legSlip).toBe(50);
+    const midMin = minAfterSlippage(plan.legs[0].expected, legSlip);
+    expect(plan.legs[0].minReceive).toBe(midMin.toString());
+    expect(plan.legs[1].sellAmount).toBe(plan.legs[0].minReceive);
+    expect(BigInt(plan.legs[1].sellAmount) < plan.legs[0].expected).toBe(true);
+    const quotedMin = quoteSwap(second.state, mid, midMin, noFee, noFee);
+    expect(plan.legs[1].minReceive).toBe(minAfterSlippage(quotedMin, legSlip).toString());
+    expect(plan.minBts).toBe(BigInt(plan.legs[1].minReceive));
+    expect(plan.minBts * 10000n >= plan.expectedBts * 9900n).toBe(true);
     expect(plan.legs[1].receiveAsset).toBe(core);
 
     const thinSecond = pool('1.19.7', mid, core, 100_000n, 100_000n);
@@ -70,6 +78,46 @@ describe('dust to BTS', () => {
     expect(liquidityPoolExchangeFee({
       parameters: { current_fees: { scale: 10000, parameters: [[63, { fee: '50000' }]] } },
     })).toBe(50000n);
+  });
+
+  it('splits two-hop slippage so the combined worst case does not exceed the chosen slippage', () => {
+    for (const slippage of [0, 1, 50, 100, 250, 1000, 5000, 9999, 10000]) {
+      const leg = hopLegSlippage(slippage);
+      const retain = 10000 - leg;
+      expect(retain * retain).toBeGreaterThanOrEqual((10000 - slippage) * 10000);
+      expect(leg).toBeLessThanOrEqual(slippage);
+    }
+    expect(hopLegSlippage(0)).toBe(0);
+    expect(hopLegSlippage(1)).toBe(0);
+    expect(hopLegSlippage(100)).toBe(50);
+
+    const tinyFirst = pool('1.19.11', coin, mid, 1_000n, 1_000n);
+    const tinySecond = pool('1.19.12', mid, core, 1_000n, 1_000n);
+    const small = choosePoolPlan({
+      sellAsset: coin, sellAmount: 10n, sellFee: noFee, btsFee: noFee, slippage: 100,
+      directPools: [],
+      hops: [{ midAsset: mid, midFee: noFee, firstPools: [tinyFirst], secondPools: [tinySecond] }],
+    });
+    expect(small.ok).toBe(true);
+    if (!small.ok) return;
+    expect(small.legs[0].expected).toBe(9n);
+    expect(small.legs[0].minReceive).toBe('8');
+    expect(small.legs[1].sellAmount).toBe('8');
+    expect(small.minBts).toBe(minAfterSlippage(quoteSwap(tinySecond.state, mid, 8n, noFee, noFee), 50));
+
+    const oneFirst = pool('1.19.13', coin, mid, 10n, 21n);
+    const oneSecond = pool('1.19.14', mid, core, 10n, 32n);
+    const unit = choosePoolPlan({
+      sellAsset: coin, sellAmount: 1n, sellFee: noFee, btsFee: noFee, slippage: 100,
+      directPools: [],
+      hops: [{ midAsset: mid, midFee: noFee, firstPools: [oneFirst], secondPools: [oneSecond] }],
+    });
+    expect(unit.ok).toBe(true);
+    if (!unit.ok) return;
+    expect(unit.legs[0].expected).toBe(1n);
+    expect(unit.legs[0].minReceive).toBe('1');
+    expect(unit.legs[1].sellAmount).toBe('1');
+    expect(unit.minBts).toBe(1n);
   });
 
   it('sorts by the pool BTS estimate, largest first, and parks coins with no estimate', () => {

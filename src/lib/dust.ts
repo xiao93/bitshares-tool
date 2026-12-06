@@ -1,4 +1,5 @@
 import {
+  FEE_PERCENT_MAX,
   buildPoolExchange,
   minAfterSlippage,
   quoteSwap,
@@ -25,7 +26,7 @@ export type SwapLeg = {
 };
 
 export type DustPlan =
-  | { ok: true; kind: 'direct' | 'hop'; legs: SwapLeg[]; expectedBts: bigint }
+  | { ok: true; kind: 'direct' | 'hop'; legs: SwapLeg[]; expectedBts: bigint; minBts: bigint }
   | { ok: false; reason: 'no_pool' | 'zero_out' | 'amount' | 'slippage' };
 
 export type HopCandidate = {
@@ -104,6 +105,38 @@ function bestDirect(input: {
   return best;
 }
 
+function isqrt(value: bigint): bigint {
+  if (value < 2n) return value;
+  let guess = 1n << BigInt((value.toString(2).length + 1) >> 1);
+  for (;;) {
+    const next = (guess + value / guess) >> 1n;
+    if (next >= guess) return guess;
+    guess = next;
+  }
+}
+
+/**
+ * Per-leg tolerance for a two-hop route, in the same hundredths-of-a-percent units as slippage.
+ * s_leg = 1 - sqrt(1 - s), rounded down so (1 - s_leg)^2 is never below 1 - s.
+ */
+export function hopLegSlippage(slippageHundredths: number): number {
+  if (!Number.isInteger(slippageHundredths) || slippageHundredths < 0 || slippageHundredths > FEE_PERCENT_MAX) {
+    throw new Error('slippage');
+  }
+  const retain = FEE_PERCENT_MAX - slippageHundredths;
+  const product = BigInt(retain) * BigInt(FEE_PERCENT_MAX);
+  const floor = isqrt(product);
+  const root = floor * floor === product ? floor : floor + 1n;
+  const capped = root > BigInt(FEE_PERCENT_MAX) ? BigInt(FEE_PERCENT_MAX) : root;
+  return Number(BigInt(FEE_PERCENT_MAX) - capped);
+}
+
+function retainFloor(amount: bigint, slippageHundredths: number, atLeastOne: boolean): bigint {
+  const kept = minAfterSlippage(amount, hopLegSlippage(slippageHundredths));
+  if (kept > 0n) return kept;
+  return atLeastOne && amount > 0n ? 1n : 0n;
+}
+
 function quoteExpected(
   pool: PoolState,
   sellAsset: string,
@@ -134,10 +167,13 @@ function bestHop(input: {
     for (const firstPool of hop.firstPools) {
       const midExpected = quoteExpected(firstPool.state, input.sellAsset, input.sellAmount, input.sellFee, hop.midFee);
       if (!midExpected) continue;
+      const midMin = retainFloor(midExpected, input.slippage, true);
+      if (midMin <= 0n) continue;
       for (const secondPool of hop.secondPools) {
         const btsExpected = quoteExpected(secondPool.state, hop.midAsset, midExpected, hop.midFee, input.btsFee);
-        if (!btsExpected) continue;
-        const minFinal = minAfterSlippage(btsExpected, input.slippage);
+        const btsFromMin = quoteExpected(secondPool.state, hop.midAsset, midMin, hop.midFee, input.btsFee);
+        if (!btsExpected || !btsFromMin) continue;
+        const minFinal = retainFloor(btsFromMin, input.slippage, false);
         if (minFinal <= 0n) continue;
         if (best && btsExpected <= best[1].expected) continue;
         best = [
@@ -146,13 +182,13 @@ function bestHop(input: {
             sellAsset: input.sellAsset,
             sellAmount: input.sellAmount.toString(),
             receiveAsset: hop.midAsset,
-            minReceive: midExpected.toString(),
+            minReceive: midMin.toString(),
             expected: midExpected,
           },
           {
             poolId: secondPool.id,
             sellAsset: hop.midAsset,
-            sellAmount: midExpected.toString(),
+            sellAmount: midMin.toString(),
             receiveAsset: CORE_ASSET_ID,
             minReceive: minFinal.toString(),
             expected: btsExpected,
@@ -222,8 +258,10 @@ export function choosePoolPlan(input: {
     if (error instanceof Error && error.message === 'slippage') return { ok: false, reason: 'slippage' };
     throw error;
   }
-  if (direct && (!hop || direct.expected >= hop[1].expected)) return { ok: true, kind: 'direct', legs: [direct], expectedBts: direct.expected };
-  if (hop) return { ok: true, kind: 'hop', legs: hop, expectedBts: hop[1].expected };
+  if (direct && (!hop || direct.expected >= hop[1].expected)) {
+    return { ok: true, kind: 'direct', legs: [direct], expectedBts: direct.expected, minBts: BigInt(direct.minReceive) };
+  }
+  if (hop) return { ok: true, kind: 'hop', legs: hop, expectedBts: hop[1].expected, minBts: BigInt(hop[1].minReceive) };
   const hadPool = input.directPools.length > 0 || input.hops.length > 0;
   return { ok: false, reason: hadPool ? 'zero_out' : 'no_pool' };
 }
