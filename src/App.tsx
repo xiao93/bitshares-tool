@@ -11,6 +11,7 @@ import { AuthorityPanel } from './components/AuthorityPanel.tsx';
 import { ExplorePanel } from './components/ExplorePanel.tsx';
 import { DebtPanel } from './components/DebtPanel.tsx';
 import { VotePanel } from './components/VotePanel.tsx';
+import { LockPanel } from './components/LockPanel.tsx';
 import { CsvPanel } from './components/CsvPanel.tsx';
 import { PreviewPanel } from './components/PreviewPanel.tsx';
 import { ResultPanel } from './components/ResultPanel.tsx';
@@ -21,7 +22,7 @@ import { useI18n, type Key } from './i18n.tsx';
 import { useTheme } from './theme.tsx';
 import { useBatchTool } from './useBatchTool.ts';
 
-type View = 'transfer' | 'asset' | 'amm' | 'trade' | 'decode' | 'dust' | 'proposals' | 'issue' | 'assetAdmin' | 'authority' | 'explore' | 'debt' | 'vote';
+type View = 'transfer' | 'asset' | 'amm' | 'trade' | 'decode' | 'dust' | 'proposals' | 'issue' | 'assetAdmin' | 'authority' | 'explore' | 'debt' | 'vote' | 'lock';
 
 function viewTitle(view: View): Key {
   if (view === 'asset') return 'navCreate';
@@ -36,6 +37,7 @@ function viewTitle(view: View): Key {
   if (view === 'explore') return 'navExplore';
   if (view === 'debt') return 'navDebt';
   if (view === 'vote') return 'navVote';
+  if (view === 'lock') return 'navLock';
   return 'title';
 }
 
@@ -90,6 +92,7 @@ export default function App() {
         <button type="button" className={view === 'explore' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'explore'} onClick={() => setView('explore')}>{t('navExplore')}</button>
         <button type="button" className={view === 'debt' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'debt'} onClick={() => setView('debt')}>{t('navDebt')}</button>
         <button type="button" className={view === 'vote' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'vote'} onClick={() => setView('vote')}>{t('navVote')}</button>
+        <button type="button" className={view === 'lock' ? 'font-medium text-primary underline' : ''} aria-pressed={view === 'lock'} onClick={() => setView('lock')}>{t('navLock')}</button>
       </div>
       <main>
         {view === 'transfer' ? (
@@ -121,8 +124,10 @@ export default function App() {
           <ExplorePanel tool={tool} />
         ) : view === 'debt' ? (
           <DebtPanel tool={tool} />
-        ) : (
+        ) : view === 'vote' ? (
           <VotePanel tool={tool} />
+        ) : (
+          <LockPanel tool={tool} />
         )}
       </main>
       {view === 'transfer' ? (
