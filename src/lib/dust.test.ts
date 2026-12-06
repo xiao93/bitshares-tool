@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MarketFeeSpec, PoolState } from './amm.ts';
 import { expirationFromHours } from './expiration.ts';
-import { DUST_PACK, choosePoolPlan, packDustPlans, sortDustByBtsValue, wrapDustProposal, type QuotedPool } from './dust.ts';
+import { DUST_PACK, choosePoolPlan, liquidityPoolExchangeFee, packDustPlans, sortDustByBtsValue, wrapDustProposal, type QuotedPool } from './dust.ts';
+import { minAfterSlippage } from './amm.ts';
 import type { Operation } from './ops.ts';
 
 const noFee: MarketFeeSpec = { enabled: false, makerPercent: 0, takerPercent: 0, maxFee: 0n };
@@ -27,7 +28,7 @@ describe('dust to BTS', () => {
     const plan = choosePoolPlan({
       sellAsset: coin, sellAmount: 10_000n, sellFee: noFee, btsFee: noFee, slippage: 100,
       directPools: [thin, deep],
-      hops: [{ midAsset: mid, midFee: noFee, first: hopFirst, second: hopSecond }],
+      hops: [{ midAsset: mid, midFee: noFee, firstPools: [hopFirst], secondPools: [hopSecond] }],
     });
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
@@ -45,14 +46,30 @@ describe('dust to BTS', () => {
     const plan = choosePoolPlan({
       sellAsset: coin, sellAmount: 10_000n, sellFee: noFee, btsFee: noFee, slippage: 100,
       directPools: [],
-      hops: [{ midAsset: mid, midFee: noFee, first, second }],
+      hops: [{ midAsset: mid, midFee: noFee, firstPools: [first], secondPools: [second] }],
     });
     expect(plan.ok).toBe(true);
     if (!plan.ok) return;
     expect(plan.kind).toBe('hop');
     expect(plan.legs.map((leg) => leg.poolId)).toEqual(['1.19.5', '1.19.6']);
-    expect(plan.legs[1].sellAmount).toBe(plan.legs[0].minReceive);
+    expect(plan.legs[1].sellAmount).toBe(plan.legs[0].expected.toString());
+    expect(plan.legs[0].minReceive).toBe(plan.legs[0].expected.toString());
+    expect(plan.legs[1].minReceive).toBe(minAfterSlippage(plan.expectedBts, 100).toString());
     expect(plan.legs[1].receiveAsset).toBe(core);
+
+    const thinSecond = pool('1.19.7', mid, core, 100_000n, 100_000n);
+    const deepSecond = pool('1.19.8', mid, core, 100_000n, 9_000_000n);
+    const best = choosePoolPlan({
+      sellAsset: coin, sellAmount: 10_000n, sellFee: noFee, btsFee: noFee, slippage: 100,
+      directPools: [],
+      hops: [{ midAsset: mid, midFee: noFee, firstPools: [first], secondPools: [thinSecond, deepSecond] }],
+    });
+    expect(best.ok).toBe(true);
+    if (!best.ok) return;
+    expect(best.legs[1].poolId).toBe('1.19.8');
+    expect(liquidityPoolExchangeFee({
+      parameters: { current_fees: { scale: 10000, parameters: [[63, { fee: '50000' }]] } },
+    })).toBe(50000n);
   });
 
   it('sorts by the pool BTS estimate, largest first, and parks coins with no estimate', () => {
@@ -69,8 +86,8 @@ describe('dust to BTS', () => {
       directPools: [],
       hops: [{
         midAsset: mid, midFee: noFee,
-        first: pool('1.19.5', coin, mid, 1_000_000n, 1_000_000n),
-        second: pool('1.19.6', mid, core, 1_000_000n, 1_000_000n),
+        firstPools: [pool('1.19.5', coin, mid, 1_000_000n, 1_000_000n)],
+        secondPools: [pool('1.19.6', mid, core, 1_000_000n, 1_000_000n)],
       }],
     });
     expect(rich.ok && small.ok && hop.ok).toBe(true);
@@ -127,8 +144,8 @@ describe('dust to BTS', () => {
       directPools: [],
       hops: [{
         midAsset: mid, midFee: noFee,
-        first: pool('1.19.5', coin, mid, 1_000_000n, 1_000_000n),
-        second: pool('1.19.6', mid, core, 1_000_000n, 1_000_000n),
+        firstPools: [pool('1.19.5', coin, mid, 1_000_000n, 1_000_000n)],
+        secondPools: [pool('1.19.6', mid, core, 1_000_000n, 1_000_000n)],
       }],
     });
     const mixed = packDustPlans({ account: '1.2.5', plans: [hop, hop, hop, hop, hop, hop], limit: 10 });
@@ -166,8 +183,8 @@ describe('dust to BTS', () => {
       directPools: [],
       hops: [{
         midAsset: mid, midFee: noFee,
-        first: pool('1.19.5', coin, mid, 1_000_000n, 1_000_000n),
-        second: pool('1.19.6', mid, core, 1_000_000n, 1_000_000n),
+        firstPools: [pool('1.19.5', coin, mid, 1_000_000n, 1_000_000n)],
+        secondPools: [pool('1.19.6', mid, core, 1_000_000n, 1_000_000n)],
       }],
     });
     const packed = packDustPlans({ account: '1.2.9', plans: [direct, hop] });

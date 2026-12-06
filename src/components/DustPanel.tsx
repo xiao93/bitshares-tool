@@ -6,7 +6,9 @@ import {
   CORE_ASSET_ID,
   DUST_PACK,
   choosePoolPlan,
+  liquidityPoolExchangeFee,
   packDustPlans,
+  routeCoreFee,
   sortDustByBtsValue,
   wrapDustProposal,
   type DustPlan,
@@ -131,6 +133,7 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
   const [coins, setCoins] = useState<Coin[]>([]);
   const [corePrecision, setCorePrecision] = useState(5);
   const [btsFee, setBtsFee] = useState<MarketFeeSpec>({ enabled: false, makerPercent: 0, takerPercent: 0, maxFee: 0n });
+  const [exchangeFee, setExchangeFee] = useState<bigint | null>(null);
   const [slippage, setSlippage] = useState('100');
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -166,6 +169,12 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
     }
     const value = expirationFromHours(expirationChoice);
     return { value, error: expirationError(value) };
+  }
+
+  function worthSwapping(coin: Coin): boolean {
+    const plan = planOf(coin);
+    if (!plan.ok || exchangeFee === null) return plan.ok;
+    return plan.expectedBts >= routeCoreFee(plan.legs.length, exchangeFee);
   }
 
   function planOf(coin: Coin): DustPlan {
@@ -214,35 +223,31 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
       const core = byId.get(CORE_ASSET_ID);
       setCorePrecision(Number(core?.precision ?? 5));
       setBtsFee(feeOf(core ?? null));
-      const coreFee = feeOf(core ?? null);
-      const rows = (await mapLimit(positive, 6, async (balance) => {
+      const globals = await tool.queryNode('get_global_properties', []);
+      setExchangeFee(liquidityPoolExchangeFee(globals));
+      const rows = (await mapLimit(positive, 4, async (balance) => {
         const id = String(balance.asset_id);
         const asset = byId.get(id);
         if (!asset?.symbol) return null;
         const directRaw = await tool.queryNode('get_liquidity_pools_by_both_assets', [id, CORE_ASSET_ID]) as Array<Record<string, unknown>>;
         const directPools = directRaw.map(parsePool).filter((pool): pool is QuotedPool => pool !== null);
         const hops: HopCandidate[] = [];
-        const amount = asBig(balance.amount);
-        const directWorks = choosePoolPlan({
-          sellAsset: id, sellAmount: amount, sellFee: feeOf(asset), btsFee: coreFee,
-          directPools, hops: [], slippage: 100,
-        }).ok;
-        if (!directWorks) {
-          const nearby = await tool.queryNode('get_liquidity_pools_by_one_asset', [id, 8]) as Array<Record<string, unknown>>;
-          const mids = [...new Set(nearby.flatMap((pool) => [String(pool.asset_a ?? ''), String(pool.asset_b ?? '')]))]
-            .filter((assetId) => assetId && assetId !== id && assetId !== CORE_ASSET_ID)
-            .slice(0, 4);
-          const midAssets = mids.length ? await tool.queryNode('get_assets', [mids, false]) as Array<RawAsset | null> : [];
-          const midById = new Map(midAssets.filter((item) => item?.id).map((item) => [String(item!.id), item!]));
-          for (const midAsset of mids) {
-            const first = nearby.map(parsePool).find((pool) => pool && (pool.state.assetA === midAsset || pool.state.assetB === midAsset));
-            const secondRaw = await tool.queryNode('get_liquidity_pools_by_both_assets', [midAsset, CORE_ASSET_ID]) as Array<Record<string, unknown>>;
-            const second = secondRaw.map(parsePool).find((pool): pool is QuotedPool => pool !== null);
-            const mid = midById.get(midAsset);
-            if (!first || !second || !mid) continue;
-            hops.push({ midAsset, midFee: feeOf(mid), first, second });
-          }
+        const nearby = await tool.queryNode('get_liquidity_pools_by_one_asset', [id, 50]) as Array<Record<string, unknown>>;
+        const nearbyPools = nearby.map(parsePool).filter((pool): pool is QuotedPool => pool !== null);
+        const mids = [...new Set(nearbyPools.flatMap((pool) => [pool.state.assetA, pool.state.assetB]))]
+          .filter((assetId) => assetId && assetId !== id && assetId !== CORE_ASSET_ID)
+          .slice(0, 12);
+        const midAssets = mids.length ? await tool.queryNode('get_assets', [mids, false]) as Array<RawAsset | null> : [];
+        const midById = new Map(midAssets.filter((item) => item?.id).map((item) => [String(item!.id), item!]));
+        for (const midAsset of mids) {
+          const firstPools = nearbyPools.filter((pool) => pool.state.assetA === midAsset || pool.state.assetB === midAsset);
+          const secondRaw = await tool.queryNode('get_liquidity_pools_by_both_assets', [midAsset, CORE_ASSET_ID]) as Array<Record<string, unknown>>;
+          const secondPools = secondRaw.map(parsePool).filter((pool): pool is QuotedPool => pool !== null);
+          const mid = midById.get(midAsset);
+          if (firstPools.length === 0 || secondPools.length === 0 || !mid) continue;
+          hops.push({ midAsset, midFee: feeOf(mid), firstPools, secondPools });
         }
+        const amount = asBig(balance.amount);
         const precision = Number(asset.precision ?? 0);
         const row: Coin = {
           id, symbol: asset.symbol, precision, balance: amount, amountText: human(amount, precision),
@@ -299,8 +304,8 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
       counted += 1;
     }
     setNotice([
-      `这一笔打包 ${packed.operations.length} 个流动池兑换，来自 ${packed.packed} 种币，估计大约 ${human(bts, corePrecision)} BTS。只使用 liquidity_pool_exchange。${packed.remaining > 0 ? `钱包一次最多 ${DUST_PACK} 个操作，还有 ${packed.remaining} 种留到下一次。` : ''}`,
-      `This transaction packs ${packed.operations.length} pool swap(s) from ${packed.packed} coin(s), about ${human(bts, corePrecision)} BTS. Only liquidity_pool_exchange is used. ${packed.remaining > 0 ? `The wallet accepts at most ${DUST_PACK} operations at once, so ${packed.remaining} coin(s) wait for the next confirmation.` : ''}`,
+      `这一笔打包 ${packed.operations.length} 个流动池兑换，来自 ${packed.packed} 种币，估计大约 ${human(bts, corePrecision)} BTS。只使用 liquidity_pool_exchange。${packed.remaining > 0 ? `这一页一次最多 ${DUST_PACK} 笔，还有 ${packed.remaining} 种留到下一次。` : ''}`,
+      `This transaction packs ${packed.operations.length} pool swap(s) from ${packed.packed} coin(s), about ${human(bts, corePrecision)} BTS. Only liquidity_pool_exchange is used. ${packed.remaining > 0 ? `This page packs at most ${DUST_PACK} operations, so ${packed.remaining} coin(s) wait for the next confirmation.` : ''}`,
     ]);
   }
 
@@ -360,8 +365,8 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
       <h2 className="text-sm font-medium">{bi('可以换的币', 'Coins you can swap')}</h2>
       <p className="mt-1 text-sm leading-6 text-muted-foreground">
         {bi(
-          '连接钱包后列出账户里不是 BTS 的余额，按估计能换到的 BTS 从多到少排。没有路径或估不出来的排在后面，相同估值按符号再按资产编号。勾选要换的币，没勾的不会动。只走流动池：优先这个币和 BTS 的直接池；没有的话再找一条两跳的流动池路径。找不到就标成不能换，不会改用订单簿。默认数量是全部可用余额。滑点 100 表示 1%。最少收到按估计值减去滑点，而且不会是 0。',
-          'After you connect, this lists every non-BTS balance, largest estimated BTS value first. Coins with no route or no estimate follow, and equal values stay in symbol then asset-id order. Only checked coins are swapped. Swaps use liquidity pools only: a direct pool with BTS first, otherwise one two-pool path. If neither exists, the coin cannot be swapped, and the order book is not used. The amount defaults to the full balance. Slippage 100 means 1%. The minimum received is the estimate minus slippage, and it is never 0.',
+          '连接钱包后列出账户里不是 BTS 的余额，按估计能换到的 BTS 从多到少排。没有路径或估不出来的排在后面。只走流动池，最多两跳，每一跳比较全部池子，选到手最多的。两跳的第二跳按第一跳的预期数量报价，滑点只打在最终最少收到上。估计到手低于这笔兑换的链上手续费时标成不划算，默认不选。',
+          'After you connect, this lists every non-BTS balance, largest estimated BTS value first. Coins with no route follow. Swaps use liquidity pools only, at most two hops, and every pool on a hop is compared so the route with the most BTS is kept. The second hop is quoted on the first hop’s expected output, and slippage is applied once to the final minimum. A coin whose estimate is below the chain fee is marked not worth swapping and stays unchecked.',
         )}
       </p>
       {!tool.accountId ? (
@@ -379,7 +384,7 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
       {sellerId ? <p className="mt-3 text-sm">{bi(`${sellerName} 有 ${coins.length} 种非 BTS 余额，其中 ${swappable} 种目前可以走池子。`, `${sellerName} has ${coins.length} non-BTS balance(s), ${swappable} of which can use a pool right now.`)}</p> : null}
       {coins.length > 0 ? (
         <div className="mt-2 flex gap-3 text-sm">
-          <button type="button" className="text-primary underline" onClick={() => { clearPreview(); setCoins((current) => current.map((coin) => ({ ...coin, selected: planOf(coin).ok }))); }}>{bi('全选可换', 'Select swappable')}</button>
+          <button type="button" className="text-primary underline" onClick={() => { clearPreview(); setCoins((current) => current.map((coin) => ({ ...coin, selected: worthSwapping(coin) }))); }}>{bi('全选划算的', 'Select worthwhile')}</button>
           <button type="button" className="underline" onClick={() => { clearPreview(); setCoins((current) => current.map((coin) => ({ ...coin, selected: false }))); }}>{bi('全不选', 'Clear')}</button>
         </div>
       ) : null}
@@ -388,6 +393,8 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
           const plan = planOf(coin);
           return { coin, plan, id: coin.id, symbol: coin.symbol, expectedBts: plan.ok ? plan.expectedBts : null };
         })).map(({ coin, plan }) => {
+          const fee = plan.ok && exchangeFee !== null ? routeCoreFee(plan.legs.length, exchangeFee) : null;
+          const uneconomic = Boolean(plan.ok && fee !== null && plan.expectedBts < fee);
           const path = plan.ok ? plan.legs.map((leg) => leg.poolId).join(' → ') : '';
           return (
             <li key={coin.id} className="border px-3 py-2 text-sm">
@@ -401,6 +408,8 @@ export function DustPanel({ tool }: { tool: BatchTool }) {
                       {plan.kind === 'direct' ? bi('直接池 ', 'Direct pool ') : bi('两跳 ', 'Two pools ')}
                       {path}
                       {bi(` · 估计 ${human(plan.expectedBts, corePrecision)} BTS`, ` · about ${human(plan.expectedBts, corePrecision)} BTS`)}
+                      {fee !== null ? bi(` · 手续费 ${human(fee, corePrecision)} BTS · 净 ${human(plan.expectedBts - fee, corePrecision)} BTS`, ` · fee ${human(fee, corePrecision)} BTS · net ${human(plan.expectedBts - fee, corePrecision)} BTS`) : ''}
+                      {uneconomic ? bi(' · 不划算', ' · not worth the fee') : ''}
                     </span>
                   ) : <span className="mt-1 block text-xs">{reasonText(plan.reason)}</span>}
                 </span>

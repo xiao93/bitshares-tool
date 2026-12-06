@@ -31,9 +31,32 @@ export type DustPlan =
 export type HopCandidate = {
   midAsset: string;
   midFee: MarketFeeSpec;
-  first: QuotedPool;
-  second: QuotedPool;
+  firstPools: readonly QuotedPool[];
+  secondPools: readonly QuotedPool[];
 };
+
+/** Protocol id of liquidity_pool_exchange. */
+export const POOL_EXCHANGE_OP = 63;
+
+export function liquidityPoolExchangeFee(globalProperties: unknown): bigint | null {
+  if (!globalProperties || typeof globalProperties !== 'object') return null;
+  const parameters = (globalProperties as { parameters?: { current_fees?: { scale?: unknown; parameters?: unknown } } }).parameters;
+  const fees = parameters?.current_fees;
+  const list = fees?.parameters;
+  if (!Array.isArray(list)) return null;
+  const entry = list.find((item) => Array.isArray(item) && Number(item[0]) === POOL_EXCHANGE_OP);
+  if (!entry || typeof entry[1] !== 'object' || !entry[1]) return null;
+  const raw = (entry[1] as { fee?: unknown }).fee;
+  const fee = typeof raw === 'bigint' ? raw : typeof raw === 'number' && Number.isFinite(raw) ? BigInt(Math.trunc(raw)) : typeof raw === 'string' && /^\d+$/.test(raw) ? BigInt(raw) : null;
+  if (fee === null) return null;
+  const scaleRaw = fees?.scale;
+  const scale = typeof scaleRaw === 'number' && Number.isFinite(scaleRaw) ? BigInt(Math.trunc(scaleRaw)) : typeof scaleRaw === 'string' && /^\d+$/.test(scaleRaw) ? BigInt(scaleRaw) : 10000n;
+  return fee * scale / 10000n;
+}
+
+export function routeCoreFee(legCount: number, feePerOperation: bigint): bigint {
+  return feePerOperation * BigInt(Math.max(0, legCount));
+}
 
 function quoteLeg(
   pool: PoolState,
@@ -81,6 +104,22 @@ function bestDirect(input: {
   return best;
 }
 
+function quoteExpected(
+  pool: PoolState,
+  sellAsset: string,
+  sellAmount: bigint,
+  sellFee: MarketFeeSpec,
+  receiveFee: MarketFeeSpec,
+): bigint | null {
+  try {
+    const expected = quoteSwap(pool, sellAsset, sellAmount, sellFee, receiveFee);
+    return expected > 0n ? expected : null;
+  } catch (error) {
+    if (error instanceof Error && error.message === 'slippage') throw error;
+    return null;
+  }
+}
+
 function bestHop(input: {
   hops: readonly HopCandidate[];
   sellAsset: string;
@@ -92,29 +131,35 @@ function bestHop(input: {
   let best: [SwapLeg, SwapLeg] | null = null;
   for (const hop of input.hops) {
     if (hop.midAsset === CORE_ASSET_ID || hop.midAsset === input.sellAsset) continue;
-    const first = quoteLeg(hop.first.state, input.sellAsset, input.sellAmount, input.sellFee, hop.midFee, input.slippage);
-    if (!first) continue;
-    const second = quoteLeg(hop.second.state, hop.midAsset, first.minReceive, hop.midFee, input.btsFee, input.slippage);
-    if (!second) continue;
-    if (best && second.expected <= best[1].expected) continue;
-    best = [
-      {
-        poolId: hop.first.id,
-        sellAsset: input.sellAsset,
-        sellAmount: input.sellAmount.toString(),
-        receiveAsset: hop.midAsset,
-        minReceive: first.minReceive.toString(),
-        expected: first.expected,
-      },
-      {
-        poolId: hop.second.id,
-        sellAsset: hop.midAsset,
-        sellAmount: first.minReceive.toString(),
-        receiveAsset: CORE_ASSET_ID,
-        minReceive: second.minReceive.toString(),
-        expected: second.expected,
-      },
-    ];
+    for (const firstPool of hop.firstPools) {
+      const midExpected = quoteExpected(firstPool.state, input.sellAsset, input.sellAmount, input.sellFee, hop.midFee);
+      if (!midExpected) continue;
+      for (const secondPool of hop.secondPools) {
+        const btsExpected = quoteExpected(secondPool.state, hop.midAsset, midExpected, hop.midFee, input.btsFee);
+        if (!btsExpected) continue;
+        const minFinal = minAfterSlippage(btsExpected, input.slippage);
+        if (minFinal <= 0n) continue;
+        if (best && btsExpected <= best[1].expected) continue;
+        best = [
+          {
+            poolId: firstPool.id,
+            sellAsset: input.sellAsset,
+            sellAmount: input.sellAmount.toString(),
+            receiveAsset: hop.midAsset,
+            minReceive: midExpected.toString(),
+            expected: midExpected,
+          },
+          {
+            poolId: secondPool.id,
+            sellAsset: hop.midAsset,
+            sellAmount: midExpected.toString(),
+            receiveAsset: CORE_ASSET_ID,
+            minReceive: minFinal.toString(),
+            expected: btsExpected,
+          },
+        ];
+      }
+    }
   }
   return best;
 }
@@ -149,7 +194,7 @@ export function sortDustByBtsValue<T extends DustValueRank>(coins: readonly T[])
   }).map((item) => item.coin);
 }
 
-/** Direct BTS pool first. A two-pool path is used only when no direct pool can pay more than 0. */
+/** Pick the direct pool or two-hop route that returns the most BTS. No three-pool routes. */
 export function choosePoolPlan(input: {
   sellAsset: string;
   sellAmount: bigint;
@@ -177,7 +222,7 @@ export function choosePoolPlan(input: {
     if (error instanceof Error && error.message === 'slippage') return { ok: false, reason: 'slippage' };
     throw error;
   }
-  if (direct) return { ok: true, kind: 'direct', legs: [direct], expectedBts: direct.expected };
+  if (direct && (!hop || direct.expected >= hop[1].expected)) return { ok: true, kind: 'direct', legs: [direct], expectedBts: direct.expected };
   if (hop) return { ok: true, kind: 'hop', legs: hop, expectedBts: hop[1].expected };
   const hadPool = input.directPools.length > 0 || input.hops.length > 0;
   return { ok: false, reason: hadPool ? 'zero_out' : 'no_pool' };
